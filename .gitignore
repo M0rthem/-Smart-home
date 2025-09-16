@@ -1,0 +1,7 @@
+bin/*
+obj/*
+logs/*
+*.png
+*.pdf
+.qodo
+.DS_Store
