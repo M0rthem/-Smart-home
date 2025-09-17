@@ -138,13 +138,25 @@ int getNumToken(char *pos, token_t *token){
     }
     int length = 1;
     pos++;
-    while(isdigit(*pos)){
+
+    int dotCount = 0;
+
+    while(isdigit(*pos) || (*pos)=='.'){
+        if(*pos == '.'){
+            dotCount++;
+        }
         length++;
         pos++;
+        if(dotCount > 1){
+            return -1;
+        }
     }
-    token->length = length;
-    token->type = NUM;
-    return 0;
+    if(isdigit(*(pos - 1))){
+        token->length = length;
+        token->type = NUM;
+        return 0;
+    }
+    return -1;
 }
 
 int getToken(char *pos, token_t *token){
