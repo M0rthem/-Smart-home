@@ -1,7 +1,7 @@
 #include "network_utils.h"
 #include <string.h>
 
-// Реализация checksum
+// Стандартная КС для блока данных
 unsigned short checksum(const void *data, int len)
 {
     const unsigned short *buf = data;
@@ -18,7 +18,7 @@ unsigned short checksum(const void *data, int len)
     return ~sum;
 }
 
-// Реализация UDP & pseudo-header
+// КС для UDP и псевдо-заголовков
 unsigned short udp_checksum(const char *packet, size_t udp_len, in_addr_t src_ip, in_addr_t dst_ip)
 {
     struct pseudo_header
@@ -35,7 +35,7 @@ unsigned short udp_checksum(const char *packet, size_t udp_len, in_addr_t src_ip
     psh.proto = IPPROTO_UDP;
     psh.udp_len = htons(udp_len);
 
-    char pseudo_buf[BUFFER_SIZE];
+    char pseudo_buf[BUFFER_SIZE]; // хранит псевдозаголовок psh и payload.
     memcpy(pseudo_buf, &psh, sizeof(psh));
     memcpy(pseudo_buf + sizeof(psh), packet, udp_len);
 

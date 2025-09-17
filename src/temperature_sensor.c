@@ -10,15 +10,15 @@
 #include <string.h>
 #include <stdlib.h>
 
-static int sock = -1;
-static int log_fd = -1;
-static struct sockaddr_in server_addr, bc_addr;
-static volatile sig_atomic_t shutdown_flag = 0;
-static char device_name[32] = "temp1"; // название без аргументов
+static int sock = -1;                           // дескриптор сокета для UDP
+static int log_fd = -1;                         // дескриптор для файла с логами
+static struct sockaddr_in server_addr, bc_addr; // структуры для адреса сервера и адреса broadcast.
+static volatile sig_atomic_t shutdown_flag = 0; // флаг SIGINT
+static char device_name[32] = "temp1";          // Базовое название, при запуске без аргументов.
 
-// Заголовки
 static char float_buf[32];
-char *float_to_str(double val)
+
+char *float_to_str(double val) // Преобразует float в строку.
 {
     int int_part = (int)val;
     int frac_part = (int)((val - int_part) * 10);
@@ -40,11 +40,10 @@ char *float_to_str(double val)
     *ptr++ = '.';
     *ptr++ = frac_part + '0';
     *ptr = '\0';
-    return float_buf;
+    return float_buf; // Используется в JSON пакете.
 }
 
-// Лог
-void log_message(const char *msg, size_t len)
+void log_message(const char *msg, size_t len) // Записывает сообщение в log-файл
 {
     if (log_fd != -1)
     {
@@ -53,13 +52,13 @@ void log_message(const char *msg, size_t len)
     }
 }
 
-void sigint_handler(int sig)
+void sigint_handler(int sig) // Устанавливает SIG флаг для завершения программы.
 {
     (void)sig;
     shutdown_flag = 1;
 }
 
-void build_json(char *buf, const char *cmd, double val)
+void build_json(char *buf, const char *cmd, double val) // Формирует JSON пакет
 {
     const char *prefix = "{\"type\": \"TS\", \"cmd\": \"";
     const char *dev_prefix = "\", \"dev\": \"";
@@ -83,8 +82,9 @@ void build_json(char *buf, const char *cmd, double val)
     *ptr = '\0';
 }
 
-ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *dest_addr)
+ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *dest_addr) // Отправляет UDP-пакет
 {
+    // --- Формирование UDP-заголовка ---
     char packet[BUFFER_SIZE];
     struct udphdr *udph = (struct udphdr *)packet;
     udph->source = htons(CLIENT_PORT);
@@ -96,11 +96,12 @@ ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *d
     in_addr_t src_ip = inet_addr("0.0.0.0");
     in_addr_t dst_ip = dest_addr->sin_addr.s_addr;
     udph->check = udp_checksum(packet, sizeof(struct udphdr) + data_len, src_ip, dst_ip);
+    // --- ---
 
     return sendto(sock, packet, sizeof(struct udphdr) + data_len, 0, (struct sockaddr *)dest_addr, sizeof(*dest_addr));
 }
 
-void send_disconnect()
+void send_disconnect() // Формирует CC пакет для оповещения о отключении от сервера
 {
     char json_buf[BUFFER_SIZE];
     build_json(json_buf, "CC", 0.0);
@@ -118,7 +119,7 @@ void send_disconnect()
     }
 }
 
-int find_server()
+int find_server() // Поиск сервера по широковещательному каналу.
 {
     const char *who_server = "{\"ask\": \"WHO S\"}";
     ssize_t sent = send_udp_packet(who_server, strlen(who_server), &bc_addr);
@@ -141,7 +142,7 @@ int find_server()
         return -1;
     }
 
-    struct iphdr *iph = (struct iphdr *)recv_buf;
+    struct iphdr *iph = (struct iphdr *)recv_buf; // IP Header
     size_t ip_len = iph->ihl * 4;
     if (ip_len + sizeof(struct udphdr) > (size_t)recv_len)
     {
@@ -150,7 +151,7 @@ int find_server()
         return -1;
     }
 
-    struct udphdr *udph = (struct udphdr *)(recv_buf + ip_len);
+    struct udphdr *udph = (struct udphdr *)(recv_buf + ip_len); // UDP Header
     if (ntohs(udph->dest) != CLIENT_PORT || ntohs(udph->source) != SERVER_PORT)
     {
         const char *err = "Wrong dest/source port";
@@ -162,7 +163,7 @@ int find_server()
     size_t data_len = recv_len - ip_len - sizeof(struct udphdr);
     udp_data[data_len] = '\0';
 
-    if (strstr(udp_data, "\"ans\": \"Im S\"") == NULL)
+    if (strstr(udp_data, "\"ans\": \"Im S\"") == NULL) // Ожидаемый ответ не найден
     {
         const char *err = "Invalid server response";
         log_message(err, strlen(err));
@@ -183,14 +184,14 @@ int main(int argc, char *argv[])
         device_name[31] = '\0';
     }
 
-    srand(time(NULL));
+    srand(time(NULL)); // Настройка логирования, генератора СЧ,обработчика прерываний.
     log_fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (log_fd < 0)
         return 1;
 
     signal(SIGINT, sigint_handler);
 
-    sock = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
+    sock = socket(AF_INET, SOCK_RAW, IPPROTO_UDP); // Создает сырой UDP сокет
     if (sock < 0)
     {
         const char *err = "Raw socket creation failed (run with sudo?)";
@@ -199,12 +200,12 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // Bind клиента
+    // Привязка датчика к локальному адресу и порту
     struct sockaddr_in client_addr;
     memset(&client_addr, 0, sizeof(client_addr));
-    client_addr.sin_family = AF_INET;
-    client_addr.sin_port = htons(CLIENT_PORT);
-    client_addr.sin_addr.s_addr = INADDR_ANY;
+    client_addr.sin_family = AF_INET;          // local
+    client_addr.sin_port = htons(CLIENT_PORT); // описан в сетевых утилитах
+    client_addr.sin_addr.s_addr = INADDR_ANY;  // использует любой интерфейс
     if (bind(sock, (struct sockaddr *)&client_addr, sizeof(client_addr)) < 0)
     {
         const char *err = "Bind failed";
@@ -214,6 +215,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    // настройка сокета для широковещательной передачи для отпарвки "WHO S"
     int broadcast = 1;
     setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast));
 
@@ -228,7 +230,7 @@ int main(int argc, char *argv[])
     tv.tv_usec = 0;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-    // Поиск с повтором
+    // Поиск серевера
     while (find_server() < 0)
     {
         if (shutdown_flag)
@@ -245,7 +247,7 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    // Снять таймаут
+    // Снимает таймаут после нахождения сервера
     tv.tv_sec = 0;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
