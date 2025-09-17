@@ -72,9 +72,9 @@ int getTokenType(char *pos)
     {
         return RBS;
     }
-    else if (isdigit(*pos) || *pos == '-' || *pos == '.')
+    else if (isdigit(*pos))
     {
-        return NUM; // Поддержка float: '-', '.'
+        return NUM;
     }
     else if (isalpha(*pos))
     {
@@ -172,52 +172,32 @@ int getNumToken(char *pos, token_t *token)
     {
         return -1;
     }
-    char *start = pos;
-    int length = 0;
-    int has_dot = 0;
-    int has_e = 0;
-
-    if (*pos == '-')
+    if (!isdigit(*pos))
     {
+        return -1;
+    }
+    int length = 1;
+    pos++;
+
+    int dotCount = 0;
+
+    while (isdigit(*pos) || (*pos) == '.')
+    {
+        if (*pos == '.')
+        {
+            dotCount++;
+        }
         length++;
         pos++;
-    }
-
-    while (*pos != '\0')
-    {
-        if (isdigit(*pos))
+        if (dotCount > 1)
         {
-            length++;
-            pos++;
-        }
-        else if (*pos == '.' && !has_dot && !has_e)
-        {
-            has_dot = 1;
-            length++;
-            pos++;
-        }
-        else if ((*pos == 'e' || *pos == 'E') && !has_e)
-        {
-            has_e = 1;
-            length++;
-            pos++;
-            if (*pos == '+' || *pos == '-')
-            {
-                length++;
-                pos++;
-            }
-        }
-        else
-        {
-            break;
+            return -1;
         }
     }
-
-    if (length > 0 && (isdigit(*(pos - 1)) || has_dot || has_e))
+    if (isdigit(*(pos - 1)))
     {
         token->length = length;
         token->type = NUM;
-        token->value = start;
         return 0;
     }
     return -1;
