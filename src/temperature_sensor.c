@@ -10,12 +10,11 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define DEVICE_NAME "temp1"
-
 static int sock = -1;
 static int log_fd = -1;
 static struct sockaddr_in server_addr, bc_addr;
 static volatile sig_atomic_t shutdown_flag = 0;
+static char device_name[32] = "temp1"; // Дефолт
 
 // Самописные конвертеры
 static char float_buf[32];
@@ -73,8 +72,8 @@ void build_json(char *buf, const char *cmd, double val)
     ptr += strlen(cmd);
     memcpy(ptr, dev_prefix, strlen(dev_prefix));
     ptr += strlen(dev_prefix);
-    memcpy(ptr, DEVICE_NAME, strlen(DEVICE_NAME));
-    ptr += strlen(DEVICE_NAME);
+    memcpy(ptr, device_name, strlen(device_name));
+    ptr += strlen(device_name);
     memcpy(ptr, val_prefix, strlen(val_prefix));
     ptr += strlen(val_prefix);
     memcpy(ptr, float_to_str(val), strlen(float_to_str(val)));
@@ -94,7 +93,7 @@ ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *d
     udph->check = 0;
     memcpy(packet + sizeof(struct udphdr), data, data_len);
 
-    in_addr_t src_ip = inet_addr("0.0.0.0"); // Автоматический src IP
+    in_addr_t src_ip = inet_addr("0.0.0.0");
     in_addr_t dst_ip = dest_addr->sin_addr.s_addr;
     udph->check = udp_checksum(packet, sizeof(struct udphdr) + data_len, src_ip, dst_ip);
 
@@ -103,9 +102,9 @@ ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *d
 
 void send_disconnect()
 {
-    char disc_json[BUFFER_SIZE];
-    build_json(disc_json, "CC", 0.0); // Для отключения - специальный JSON
-    ssize_t sent = send_udp_packet(disc_json, strlen(disc_json), &server_addr);
+    char json_buf[BUFFER_SIZE];
+    build_json(json_buf, "CC", 0.0);
+    ssize_t sent = send_udp_packet(json_buf, strlen(json_buf), &server_addr);
     if (sent < 0)
     {
         const char *err = "Error sending disconnect";
@@ -113,6 +112,7 @@ void send_disconnect()
     }
     else
     {
+        log_message(json_buf, strlen(json_buf));
         const char *msg = "Sent disconnect";
         log_message(msg, strlen(msg));
     }
@@ -151,9 +151,9 @@ int find_server()
     }
 
     struct udphdr *udph = (struct udphdr *)(recv_buf + ip_len);
-    if (ntohs(udph->dest) != CLIENT_PORT)
+    if (ntohs(udph->dest) != CLIENT_PORT || ntohs(udph->source) != SERVER_PORT)
     {
-        const char *err = "Wrong dest port";
+        const char *err = "Wrong dest/source port";
         log_message(err, strlen(err));
         return -1;
     }
@@ -175,8 +175,14 @@ int find_server()
     return 0;
 }
 
-int main()
+int main(int argc, char *argv[])
 {
+    if (argc > 1)
+    {
+        strncpy(device_name, argv[1], 31);
+        device_name[31] = '\0';
+    }
+
     srand(time(NULL));
     log_fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (log_fd < 0)
@@ -193,7 +199,7 @@ int main()
         return 1;
     }
 
-    // Bind клиента к порту для получения ответов
+    // Bind клиента
     struct sockaddr_in client_addr;
     memset(&client_addr, 0, sizeof(client_addr));
     client_addr.sin_family = AF_INET;
@@ -216,13 +222,13 @@ int main()
     bc_addr.sin_port = htons(SERVER_PORT);
     inet_pton(AF_INET, BROADCAST_ADDR, &bc_addr.sin_addr);
 
-    // Таймаут для recv
+    // Таймаут
     struct timeval tv;
     tv.tv_sec = 2;
     tv.tv_usec = 0;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-    // Цикл поиска сервера с повтором
+    // Поиск с повтором
     while (find_server() < 0)
     {
         if (shutdown_flag)
@@ -239,7 +245,7 @@ int main()
         return 0;
     }
 
-    // Снять таймаут после нахождения
+    // Снять таймаут
     tv.tv_sec = 0;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 

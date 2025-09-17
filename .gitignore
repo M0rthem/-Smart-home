@@ -5,3 +5,4 @@ logs/*
 *.pdf
 .qodo
 .DS_Store
+REQUEST.md
