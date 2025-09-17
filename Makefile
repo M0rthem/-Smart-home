@@ -6,6 +6,7 @@ BIN_DIR = bin
 LOG_DIR = logs
 INCLUDE_DIR = include
 
+# Исходные файлы
 SOURCES = $(wildcard $(SRC_DIR)/*.c)
 OBJECTS = $(patsubst $(SRC_DIR)/%.c, $(OBJ_DIR)/%.o, $(SOURCES))
 
@@ -20,7 +21,7 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 $(BIN_DIR)/temperature_sensor: $(OBJ_DIR)/temperature_sensor.o $(OBJ_DIR)/network_utils.o
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BIN_DIR)/test_server: $(OBJ_DIR)/test_server.o $(OBJ_DIR)/network_utils.o
+$(BIN_DIR)/test_server: $(OBJ_DIR)/test_server.o $(OBJ_DIR)/network_utils.o $(OBJ_DIR)/jparce.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 clean:
