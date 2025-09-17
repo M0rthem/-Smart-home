@@ -271,8 +271,6 @@ int jGetVal(char* const json, char* const key, char *const dst){
     getToken(json, &token); /*пропускаем открывающую скобку*/
     getToken(token.value+token.length, &token);
 
-    char buffer[256];
-
     int logPos = POS_KEY;
     while(token.type != RB){
         if(logPos == POS_KEY){
