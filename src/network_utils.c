@@ -2,7 +2,8 @@
 #include <string.h>
 
 // Стандартная КС для блока данных
-unsigned short checksum(const void *data, int len)
+unsigned short
+checksum(const void *data, int len)
 {
     const unsigned short *buf = data;
     unsigned long sum = 0;

@@ -6,3 +6,4 @@ logs/*
 .qodo
 .DS_Store
 REQUEST.md
+PASS.txt
