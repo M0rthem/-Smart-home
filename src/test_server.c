@@ -27,16 +27,14 @@ static int log_fd = -1;
 static volatile sig_atomic_t shutdown_flag = 0;
 static time_t last_print = 0;
 static int show_output = 0;
+static int header_printed = 0;
 
-// Самописная функция для конвертации int в строку
 static char int_buf[16];
 char *int_to_str(int num)
 {
     char *ptr = int_buf;
     if (num == 0)
-    {
         *ptr++ = '0';
-    }
     else
     {
         char tmp[16];
@@ -53,7 +51,6 @@ char *int_to_str(int num)
     return int_buf;
 }
 
-// Самописная функция для конвертации double в строку (d.d)
 static char double_buf[16];
 char *double_to_str(double val)
 {
@@ -69,6 +66,26 @@ char *double_to_str(double val)
     return double_buf;
 }
 
+static char time_buf[9];
+char *time_to_str(time_t t)
+{
+    struct tm *tm_info = localtime(&t);
+    char *ptr = time_buf;
+    int hour = tm_info->tm_hour;
+    int min = tm_info->tm_min;
+    int sec = tm_info->tm_sec;
+    memcpy(ptr, int_to_str(hour), strlen(int_to_str(hour)));
+    ptr += strlen(int_to_str(hour));
+    *ptr++ = ':';
+    memcpy(ptr, int_to_str(min), strlen(int_to_str(min)));
+    ptr += strlen(int_to_str(min));
+    *ptr++ = ':';
+    memcpy(ptr, int_to_str(sec), strlen(int_to_str(sec)));
+    ptr += strlen(int_to_str(sec));
+    *ptr = '\0';
+    return time_buf;
+}
+
 void log_message(const char *msg, size_t len)
 {
     if (log_fd != -1)
@@ -78,66 +95,67 @@ void log_message(const char *msg, size_t len)
     }
 }
 
-void print_device_status()
+void print_device_status(int changed)
 {
     if (!show_output)
         return;
     time_t now = time(NULL);
-    if (now - last_print < 5)
+    if (now - last_print < 5 && !changed)
         return;
 
-    int has_devices = 0;
+    int has_active = 0;
     for (int i = 0; i < MAX_DEVICES; i++)
     {
-        if (devices[i].last_ts > 0)
+        if (devices[i].active)
         {
-            has_devices = 1;
+            has_active = 1;
             break;
         }
     }
 
-    if (has_devices)
+    if (!header_printed || changed)
     {
-        const char *header = "Device    Status    Temp\n";
+        const char *header = "Device    Status    Temp    Time\n";
         write(STDOUT_FILENO, header, strlen(header));
+        header_printed = 1;
+    }
 
+    if (has_active)
+    {
         for (int i = 0; i < MAX_DEVICES; i++)
         {
-            if (devices[i].last_ts > 0)
+            if (devices[i].active)
             {
                 char line[128];
                 char *ptr = line;
-
-                // Device (10 символов + пробелы)
                 size_t name_len = strlen(devices[i].name);
                 memcpy(ptr, devices[i].name, name_len);
                 ptr += name_len;
                 for (size_t j = name_len; j < 10; j++)
                     *ptr++ = ' ';
-
-                // Status (8 символов + пробелы)
-                const char *status = devices[i].active ? "active  " : "inactive";
+                const char *status = "active  ";
                 memcpy(ptr, status, 8);
                 ptr += 8;
                 for (size_t j = 0; j < 2; j++)
                     *ptr++ = ' ';
-
-                // Temp (5 символов + \n)
                 char *temp_str = double_to_str(devices[i].last_val);
                 size_t temp_len = strlen(temp_str);
                 memcpy(ptr, temp_str, temp_len);
                 ptr += temp_len;
                 for (size_t j = temp_len; j < 5; j++)
                     *ptr++ = ' ';
+                *ptr++ = ' '; // Добавлен пробел между Temp и Time
+                char *time_str = time_to_str(devices[i].last_ts);
+                memcpy(ptr, time_str, strlen(time_str));
+                ptr += strlen(time_str);
                 *ptr++ = '\n';
-
                 write(STDOUT_FILENO, line, ptr - line);
             }
         }
     }
-    else
+    else if (changed)
     {
-        const char *no_devices = "No devices connected\n";
+        const char *no_devices = "No active devices\n";
         write(STDOUT_FILENO, no_devices, strlen(no_devices));
     }
 
@@ -159,11 +177,9 @@ ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *d
     udph->len = htons(sizeof(struct udphdr) + data_len);
     udph->check = 0;
     memcpy(packet + sizeof(struct udphdr), data, data_len);
-
     in_addr_t src_ip = inet_addr("0.0.0.0");
     in_addr_t dst_ip = dest_addr->sin_addr.s_addr;
     udph->check = udp_checksum(packet, sizeof(struct udphdr) + data_len, src_ip, dst_ip);
-
     return sendto(sock, packet, sizeof(struct udphdr) + data_len, 0, (struct sockaddr *)dest_addr, sizeof(*dest_addr));
 }
 
@@ -173,7 +189,7 @@ int update_device(const char *json, struct sockaddr_in *from_addr)
     {
         const char *err = "Parse failed";
         log_message(err, strlen(err));
-        return -1; // Invalid JSON
+        return -1;
     }
 
     char type[4], cmd[8], dev[32], val_str[16];
@@ -200,8 +216,9 @@ int update_device(const char *json, struct sockaddr_in *from_addr)
     }
 
     if (index == -1)
-        return -1; // Нет места
+        return -1;
 
+    int was_active = devices[index].active;
     strncpy(devices[index].name, dev, 31);
     devices[index].addr = *from_addr;
     devices[index].last_val = val;
@@ -214,6 +231,18 @@ int update_device(const char *json, struct sockaddr_in *from_addr)
     else if (strcmp(cmd, "CC") == 0)
     {
         devices[index].active = 0;
+        if (was_active)
+        {
+            char msg[64];
+            char *ptr = msg;
+            memcpy(ptr, "Device ", 7);
+            ptr += 7;
+            memcpy(ptr, dev, strlen(dev));
+            ptr += strlen(dev);
+            memcpy(ptr, " disconnected\n", 14);
+            ptr += 14;
+            write(STDOUT_FILENO, msg, ptr - msg);
+        }
     }
 
     return 0;
@@ -221,7 +250,6 @@ int update_device(const char *json, struct sockaddr_in *from_addr)
 
 int main(int argc, char *argv[])
 {
-    // Проверка флага -s
     for (int i = 1; i < argc; i++)
     {
         if (strcmp(argv[i], "-s") == 0)
@@ -292,23 +320,21 @@ int main(int argc, char *argv[])
         }
         else
         {
-            update_device(udp_data, &from_addr); // Обновляем устройства
-        }
-
-        // Проверяем таймауты
-        time_t now = time(NULL);
-        int changed = 0;
-        for (int i = 0; i < MAX_DEVICES; i++)
-        {
-            if (devices[i].active && (now - devices[i].last_ts > 10))
+            int changed = 0;
+            if (update_device(udp_data, &from_addr) == 0)
             {
-                devices[i].active = 0;
-                changed = 1;
+                time_t now = time(NULL);
+                for (int i = 0; i < MAX_DEVICES; i++)
+                {
+                    if (devices[i].active && (now - devices[i].last_ts > 10))
+                    {
+                        devices[i].active = 0;
+                        changed = 1;
+                    }
+                }
             }
+            print_device_status(changed);
         }
-        if (changed)
-            print_device_status(); // Обновляем при таймауте
-        print_device_status();     // Выводим статус каждые 5 сек
     }
 
     close(sock);
