@@ -14,9 +14,9 @@ static int sock = -1;
 static int log_fd = -1;
 static struct sockaddr_in server_addr, bc_addr;
 static volatile sig_atomic_t shutdown_flag = 0;
-static char device_name[32] = "temp1"; // Дефолт
+static char device_name[32] = "temp1"; // название без аргументов
 
-// Самописные конвертеры
+// Заголовки
 static char float_buf[32];
 char *float_to_str(double val)
 {
