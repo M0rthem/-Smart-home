@@ -20,10 +20,10 @@
 
 int sendDeclare(struct sockaddr_in client, int port_cli);
 int unical_cli(struct sockaddr_in client);
-int connectionDevice(struct sockaddr_in client, device_type type);
-int disconnectionDevice(struct sockaddr_in client);
+int disconnectionDevice(struct sockaddr_in client, char *dev_name);
+int connectionDevice(struct sockaddr_in client, device_type type, char *dev_name);
 int getTypeFromStr(char *str, device_type *type);
-int getTemp(struct sockaddr_in client, char *temp);
+int getTemp(struct sockaddr_in client, char *temp, char *dev_name);
 int recvManager(char *json, struct udphdr udph, struct sockaddr_in client);
 void logg(const char *path, char *str);
 

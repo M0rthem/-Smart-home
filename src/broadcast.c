@@ -8,7 +8,7 @@
 #include <netinet/udp.h>
 #include <arpa/inet.h>
 
-#include <inc/broadcast.h>
+#include <broadcast.h>
 
 #define BROADCAST_ADDR "255.255.255.255"
 #define BROADCAST_PORT 8888
@@ -78,7 +78,7 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
     if (setsockopt(sfd, SOL_SOCKET, SO_BROADCAST, &en, sizeof(en)) == -1)
         print_error("recv_data_server: setsockopt broadcast", -1);
 
-    if (fill_sockaddr_in(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
+    if (fillSockaddrIn(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
         print_error("recv data server: fill sockaddr in broadcast", -1);
 
     while (1)
@@ -135,13 +135,13 @@ void *sendDataServer(void *data)
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         print_error("send_data_server: socket server", NULL);
 
-    if (fill_sockaddr_in(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
+    if (fillSockaddrIn(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
         print_error("send_data_server: fill sockaddr in broadcast", NULL);
 
     if (bind(sfd_brd, (struct sockaddr *)&brd, sizeof(brd)) == -1)
         print_error("send_data_server: bind broadcast", NULL);
 
-    if (fill_sockaddr_in(&sv, sv_addr, sv_port) == -1)
+    if (fillSockaddrIn(&sv, sv_addr, sv_port) == -1)
         print_error("send data server: fill sockaddr in server", NULL);
 
     if (bind(sfd, (struct sockaddr *)&sv, sizeof(sv)) == -1)

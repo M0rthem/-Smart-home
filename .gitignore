@@ -1,3 +1,9 @@
-*.o
-*.a
-*/bin/server
+bin/*
+obj/*
+logs/*
+*.png
+*.pdf
+.qodo
+.DS_Store
+REQUEST.md
+PASS.txt
