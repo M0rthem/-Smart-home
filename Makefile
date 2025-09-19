@@ -1,55 +1,36 @@
 CC = gcc
-CFLAGS = -std=c11 -Wall -Wextra -lrt -D_POSIX_C_SOURCE=199309L
+SRC = ./src
+OBJ = ./obj
+LIB = ./lib
+INC = ./inc
+BIN = ./bin
 
-# Директории
-SRC_DIR = src
-OBJ_DIR = obj
-BIN_DIR = bin
-LIB_DIR = lib
-LOG_DIR = logs
-INC_DIR = include
+SRCS_SERVER = $(wildcard $(SRC)/server*.c)   
+OBJ_SERVER = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_SERVER)) 
 
-# Исходные файлы (только существующие)
-SOURCES = $(wildcard $(SRC_DIR)/*.c)
-OBJECTS = $(patsubst $(SRC_DIR)/%.c, $(OBJ_DIR)/%.o, $(SOURCES))
+SRCS_JPARCE = $(wildcard $(SRC)/jparce*.c)   
+OBJ_JPARCE = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_JPARCE)) 
 
-# Специфичные файлы для библиотеки jparce
-SRCS_JPARCE = $(SRC_DIR)/jparce.c
-OBJ_JPARCE = $(OBJ_DIR)/jparce.o
-JPARCE_LIB = $(LIB_DIR)/libjparce.a
+SRCS_TEMP_SENSOR = $(wildcard $(SRC)/temperature_sensor.c $(SRC)/broadcast.c)
+OBJ_TEMP_SENSOR = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_TEMP_SENSOR))
 
-# Цели по умолчанию - только то, что есть
-all: dirs $(JPARCE_LIB) $(BIN_DIR)/temperature_sensor $(BIN_DIR)/test_server
+SERVER = $(BIN)/server
+JPARCE_LIB = $(LIB)/libjparce.a
+TEMP_SENSOR = $(BIN)/temperature_sensor
 
-# Создание необходимых директорий
-dirs:
-	@mkdir -p $(OBJ_DIR) $(BIN_DIR) $(LIB_DIR) $(LOG_DIR)
+all: $(JPARCE_LIB) $(SERVER) $(TEMP_SENSOR)
 
-# Сборка библиотеки jparce
 $(JPARCE_LIB): $(OBJ_JPARCE)
 	ar rcs $@ $^
 
-# Компиляция объектных файлов
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
-	$(CC) $(CFLAGS) -I$(INC_DIR) -c $< -o $@
+$(SERVER): $(OBJ_SERVER) $(JPARCE_LIB)
+	$(CC) -o $@ $^ 
 
-# Сборка исполняемых файлов (только существующие)
-$(BIN_DIR)/temperature_sensor: $(OBJ_DIR)/temperature_sensor.o $(OBJ_DIR)/network_utils.o
-	$(CC) $(CFLAGS) $^ -o $@
+$(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB)
+	$(CC) -o $@ $(OBJ_TEMP_SENSOR) -I $(INC)
 
-$(BIN_DIR)/test_server: $(OBJ_DIR)/test_server.o $(OBJ_DIR)/network_utils.o $(OBJ_JPARCE)
-	$(CC) $(CFLAGS) $^ -L$(LIB_DIR) -ljparce -o $@
+$(OBJ)/%.o: $(SRC)/%.c
+	$(CC) -c $< -o $@ -I $(INC)
 
-# Очистка
 clean:
-	rm -rf $(OBJ_DIR)/* $(BIN_DIR)/* $(LIB_DIR)/* $(LOG_DIR)/*
-
-# Запуск компонентов (только существующие)
-run_sensor: $(BIN_DIR)/temperature_sensor
-	$(BIN_DIR)/temperature_sensor
-
-run_server: $(BIN_DIR)/test_server
-	$(BIN_DIR)/test_server
-
-# Вспомогательные цели
-.PHONY: all dirs clean run_sensor run_server
+	rm $(OBJ_JPARCE) $(JPARCE_LIB) $(SERVER) $(OBJ_SERVER) $(OBJ_TEMP_SENSOR) $(TEMP_SENSOR)
