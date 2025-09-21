@@ -8,7 +8,7 @@
 #include <arpa/inet.h>
 #include <netinet/ip.h>
 
-#include <inc/packet.h>
+#include <packet.h>
 
 #define SIZE_WIN MTU
 
