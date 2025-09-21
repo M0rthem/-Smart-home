@@ -7,3 +7,4 @@ logs/*
 .DS_Store
 REQUEST.md
 PASS.txt
+.vscode/
