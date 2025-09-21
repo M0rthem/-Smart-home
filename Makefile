@@ -5,6 +5,12 @@ LIB = ./lib
 INC = ./inc
 BIN = ./bin
 
+CFLAGS = -Wall -Werror -Wextra
+INCLUDE = -I $(INC)
+
+SRC_ALL = $(wildcard $(SRC)/*.c)
+OBJ_ALL = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRC))
+
 SRCS_SERVER = $(wildcard $(SRC)/server*.c)   
 OBJ_SERVER = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_SERVER)) 
 
@@ -14,23 +20,38 @@ OBJ_JPARCE = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_JPARCE))
 SRCS_TEMP_SENSOR = $(wildcard $(SRC)/temperature_sensor.c $(SRC)/broadcast.c)
 OBJ_TEMP_SENSOR = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_TEMP_SENSOR))
 
-SERVER = $(BIN)/server
-JPARCE_LIB = $(LIB)/libjparce.a
-TEMP_SENSOR = $(BIN)/temperature_sensor
+SRCS_TCP = $(wildcard $(SRC)/packet.c $(SRC)/tcp.c)
+OBJ_TCP = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_TCP))
 
-all: $(JPARCE_LIB) $(SERVER) $(TEMP_SENSOR)
+SRCS_LIGHT_CONTROLLER = $(wildcard $(SRC)/light_controller.c $(SRC)/broadcast.c)
+OBJ_LIGHT_CONTROLLER = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_LIGHT_CONTROLLER))
+
+JPARCE_LIB = $(LIB)/libjparce.a
+TCP_LIB = $(LIB)/tcp.a
+SERVER = $(BIN)/server
+TEMP_SENSOR = $(BIN)/temperature_sensor
+LIGHT_CONTROLLER = $(BIN)/light_controller
+
+all: $(JPARCE_LIB) $(TCP_LIB) $(SERVER) $(TEMP_SENSOR) $(LIGHT_CONTROLLER)
 
 $(JPARCE_LIB): $(OBJ_JPARCE)
 	ar rcs $@ $^
 
+$(TCP_LIB): $(OBJ_TCP)
+	ar rcs $@ $^
+
 $(SERVER): $(OBJ_SERVER) $(JPARCE_LIB)
-	$(CC) -o $@ $^ 
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
 
 $(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB)
-	$(CC) -o $@ $(OBJ_TEMP_SENSOR) -I $(INC)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(OBJ_TEMP_SENSOR) -L $(LIB)
+
+$(LIGHT_CONTROLLER): $(OBJ_LIGHT_CONTROLLER) $(JPARCE_LIB) $(TCP_LIB)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
 
 $(OBJ)/%.o: $(SRC)/%.c
-	$(CC) -c $< -o $@ -I $(INC)
+	$(CC) $(CFLAGS) $(INCLUDE) -c $< -o $@ 
 
 clean:
-	rm $(OBJ_JPARCE) $(JPARCE_LIB) $(SERVER) $(OBJ_SERVER) $(OBJ_TEMP_SENSOR) $(TEMP_SENSOR)
+	rm -rf $(OBJ)/* $(LIB)/*
+	rm -rf $(SERVER) $(TEMP_SENSOR) $(LIGHT_CONTROLLER)
