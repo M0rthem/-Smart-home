@@ -15,7 +15,10 @@ SRCS_SERVER = $(wildcard $(SRC)/server*.c)
 OBJ_SERVER = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_SERVER)) 
 
 SRCS_JPARCE = $(wildcard $(SRC)/jparce*.c)   
-OBJ_JPARCE = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_JPARCE)) 
+OBJ_JPARCE = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_JPARCE))
+
+SRCS_ENCRYPT = $(wildcard $(SRC)/encrypt*.c)   
+OBJ_ENCRYPT = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_ENCRYPT))
 
 SRCS_TEMP_SENSOR = $(wildcard $(SRC)/temperature_sensor.c $(SRC)/broadcast.c)
 OBJ_TEMP_SENSOR = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_TEMP_SENSOR))
