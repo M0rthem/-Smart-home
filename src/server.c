@@ -19,8 +19,9 @@ int udp_socket = -1;
 int shutdown_flag = 0;
 char *logfile = "log/server.log";
 
-void sigHandle()
+void sigHandle(int sig)
 {
+    (void)sig;
     write(1, "\n", 1);
     shutdown_flag = 1;
 }

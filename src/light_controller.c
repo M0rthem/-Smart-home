@@ -33,8 +33,7 @@ typedef enum
     LIGHT_ACCIDENT,
 } state_light_t;
 
-static void
-sigintHandler()
+static void sigintHandler(int sig __attribute__((unused)))
 {
     print_message("Light controller: exit.\n");
     exit(EXIT_SUCCESS);
