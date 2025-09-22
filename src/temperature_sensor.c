@@ -192,7 +192,7 @@ int find_server()
                 continue; // Невалидный пакет
             }
 
-            struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
+            /* struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len); error Makefile */
             char *payload = recv_buf + ip_header_len + sizeof(struct udphdr);
             size_t payload_len = recv_len - ip_header_len - sizeof(struct udphdr);
 

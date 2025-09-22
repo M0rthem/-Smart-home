@@ -7,8 +7,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-#include <inc/packet.h>
-#include <inc/tcp.h>
+#include <packet.h>
+#include <tcp.h>
 
 #define print_error(msg)                       \
     do                                         \

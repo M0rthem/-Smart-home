@@ -1,7 +1,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdlib.h>
-#include <stdio.h>
 
 #include <sys/socket.h>
 #include <netinet/tcp.h>
@@ -9,7 +8,7 @@
 #include <arpa/inet.h>
 #include <netinet/ip.h>
 
-#include <inc/packet.h>
+#include <packet.h>
 
 #define SIZE_WIN MTU
 
