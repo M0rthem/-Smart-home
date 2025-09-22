@@ -5,7 +5,7 @@ LIB = ./lib
 INC = ./inc
 BIN = ./bin
 
-CFLAGS = -Wall -Werror -Wextra
+CFLAGS = -Wall -Werror -Wextra -std=c17
 INCLUDE = -I $(INC)
 
 SRC_ALL = $(wildcard $(SRC)/*.c)
