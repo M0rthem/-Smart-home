@@ -19,12 +19,12 @@
 
 #define TV_SEC 2
 
-#define print_error(msg, retval)               \
-    do                                         \
-    {                                          \
-        write(STDIN_FILENO, msg, strlen(msg)); \
-        write(STDIN_FILENO, "\n", 1);          \
-        return retval;                         \
+#define handle_error(msg, retval)               \
+    do                                          \
+    {                                           \
+        write(STDERR_FILENO, msg, strlen(msg)); \
+        write(STDERR_FILENO, "\n", 1);          \
+        return retval;                          \
     } while (0)
 
 /*
@@ -67,24 +67,24 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
     int en = 1;
 
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
-        print_error("recv_data_server: socket", -1);
+        handle_error("recv_data_server: socket", -1);
 
     tv.tv_sec = TV_SEC;
     tv.tv_usec = 0;
 
     if (setsockopt(sfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1)
-        print_error("recv_data_server: setsockopt timeval", -1);
+        handle_error("recv_data_server: setsockopt timeval", -1);
 
     if (setsockopt(sfd, SOL_SOCKET, SO_BROADCAST, &en, sizeof(en)) == -1)
-        print_error("recv_data_server: setsockopt broadcast", -1);
+        handle_error("recv_data_server: setsockopt broadcast", -1);
 
     if (fillSockaddrIn(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
-        print_error("recv data server: fill sockaddr in broadcast", -1);
+        handle_error("recv data server: fill sockaddr in broadcast", -1);
 
     while (1)
     {
         if (sendto(sfd, MSG_SEND_CL, strlen(MSG_SEND_CL) + 1, 0, (struct sockaddr *)&brd, sizeof(brd)) == -1)
-            print_error("recv_data_server: sendto", -1);
+            handle_error("recv_data_server: sendto", -1);
         sv_len = sizeof(struct sockaddr_in);
         msg_len = recvfrom(sfd, buf, MTU, 0, (struct sockaddr *)&sv, &sv_len);
         if (msg_len == -1)
@@ -95,12 +95,12 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
             if (strcmp(buf, MSG_SEND_SV) != 0)
                 continue;
             if (inet_ntop(AF_INET, &sv.sin_addr, sv_addr, 16) == NULL)
-                print_error("recv_data_server: inet ntop", -1);
+                handle_error("recv_data_server: inet ntop", -1);
             *sv_port = ntohs(sv.sin_port);
             break;
         }
         if (count_send == 5)
-            print_error("recv_data_server: recvfrom", -1);
+            handle_error("recv_data_server: recvfrom", -1);
     }
     shutdown(sfd, SHUT_RDWR);
     return 0;
@@ -131,35 +131,35 @@ void *sendDataServer(void *data)
     char buf[MTU];
 
     if ((sfd_brd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
-        print_error("send_data_server: socket broadcast", NULL);
+        handle_error("send_data_server: socket broadcast", NULL);
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
-        print_error("send_data_server: socket server", NULL);
+        handle_error("send_data_server: socket server", NULL);
 
     if (fillSockaddrIn(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
-        print_error("send_data_server: fill sockaddr in broadcast", NULL);
+        handle_error("send_data_server: fill sockaddr in broadcast", NULL);
 
     if (bind(sfd_brd, (struct sockaddr *)&brd, sizeof(brd)) == -1)
-        print_error("send_data_server: bind broadcast", NULL);
+        handle_error("send_data_server: bind broadcast", NULL);
 
     if (fillSockaddrIn(&sv, sv_addr, sv_port) == -1)
-        print_error("send data server: fill sockaddr in server", NULL);
+        handle_error("send data server: fill sockaddr in server", NULL);
 
     if (bind(sfd, (struct sockaddr *)&sv, sizeof(sv)) == -1)
-        print_error("send_data_server: bind server", NULL);
+        handle_error("send_data_server: bind server", NULL);
 
     while (1)
     {
         cl_len = sizeof(struct sockaddr_in);
         msg_len = recvfrom(sfd_brd, buf, MTU, 0, (struct sockaddr *)&cl, &cl_len);
         if (msg_len == -1)
-            print_error("send_data_server: recvfrom", NULL);
+            handle_error("send_data_server: recvfrom", NULL);
         buf[msg_len] = '\0';
         write(STDIN_FILENO, buf, strlen(buf));
         write(STDIN_FILENO, "\n", 1);
         if (strcmp(buf, MSG_SEND_CL) != 0)
             continue;
         if (sendto(sfd, MSG_SEND_SV, strlen(MSG_SEND_SV) + 1, 0, (struct sockaddr *)&cl, cl_len) == -1)
-            print_error("send_data_server: sendto", NULL);
+            handle_error("send_data_server: sendto", NULL);
     }
     return NULL;
 }
