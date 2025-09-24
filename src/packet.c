@@ -1,15 +1,14 @@
-#define _DEFAULT_SOURCE
 #include <string.h>
 #include <unistd.h>
 #include <stdlib.h>
 
 #include <sys/socket.h>
-#include <netinet/tcp.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <netinet/ip.h>
 
-#include <packet.h>
+#include "packet.h"
 
 #define SIZE_WIN MTU
 
@@ -47,7 +46,7 @@ static int setTcpHeader(struct tcphdr *tcph, struct tcp_header_info *inf)
     return 0;
 }
 
-static int checkIph(struct iphdr *iph, struct sockaddr_in *src, struct sockaddr_in *dest)
+int checkIph(struct iphdr *iph, struct sockaddr_in *src, struct sockaddr_in *dest)
 {
     if (iph == NULL || dest == NULL || iph->version != 4 || iph->protocol != IPPROTO_TCP)
         return -1;
@@ -64,18 +63,18 @@ static int checkIph(struct iphdr *iph, struct sockaddr_in *src, struct sockaddr_
     return 0;
 }
 
-static int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src, struct sockaddr_in *dest)
+int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src, struct sockaddr_in *dest)
 {
     if (tcph == NULL || dest == NULL)
         return -1;
     if (src == NULL)
     {
-        if (tcph->th_dport != dest->sin_port || tcph->th_flags != TCP_SYN)
+        if (tcph->th_dport != dest->sin_port)
             return -1;
     }
     else
     {
-        if (tcph->th_sport != src->sin_port || tcph->th_dport != dest->sin_port)
+        if (tcph->th_dport != dest->sin_port || tcph->th_sport != src->sin_port)
             return -1;
     }
     return 0;
@@ -152,13 +151,17 @@ int recvPacket(int sfd, struct packet_info_rcv *res)
             continue;
         data_len = strlen(data);
         if (csum((uint16_t *)tcph, TCP_HLEN + data_len) != 0)
-            return -1;
+            continue;
         if (csum((uint16_t *)iph, TCP_HLEN + IP_HLEN + data_len) != 0)
-            return -1;
-        if (res->data.buf != NULL)
+            continue;
+        if (res->packet != NULL)
+        {
+            memcpy(res->packet, recv_buf, msg_len);
+        }
+        else if (res->data.buf != NULL)
         {
             data_len = res->data.size > data_len ? data_len : res->data.size;
-            strncpy(res->data.buf, data, data_len);
+            memcpy(res->data.buf, data, data_len);
         }
         res->flags = tcph->th_flags;
         res->seq = ntohs(tcph->th_seq);

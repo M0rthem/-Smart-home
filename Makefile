@@ -5,7 +5,7 @@ LIB = ./lib
 INC = ./inc
 BIN = ./bin
 
-CFLAGS = -Wall -Werror -Wextra -std=c17
+CFLAGS = -Wall -Werror -Wextra 
 INCLUDE = -I $(INC)
 
 SRC_ALL = $(wildcard $(SRC)/*.c)
@@ -20,7 +20,7 @@ OBJ_JPARCE = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_JPARCE))
 SRCS_TEMP_SENSOR = $(wildcard $(SRC)/temperature_sensor.c $(SRC)/broadcast.c)
 OBJ_TEMP_SENSOR = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_TEMP_SENSOR))
 
-SRCS_TCP = $(wildcard $(SRC)/packet.c $(SRC)/tcp.c)
+SRCS_TCP = $(wildcard $(SRC)/packet.c $(SRC)/tcp*.c)
 OBJ_TCP = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_TCP))
 
 SRCS_LIGHT_CONTROLLER = $(wildcard $(SRC)/light_controller.c $(SRC)/broadcast.c)
