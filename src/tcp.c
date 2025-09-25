@@ -1,28 +1,24 @@
-#include <string.h>
-#include <unistd.h>
-#include <stdlib.h>
-#include <pthread.h>
-#include <time.h>
+#include "tcp.h"
 
-#include <sys/socket.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
-#include <arpa/inet.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
 
-#include "tcp_buffer.h"
 #include "packet.h"
-#include "tcp.h"
 
 #define MAX_REPEAT_SEND_PACKET 3
 
-static int flag_listen = 0;
-static pthread_mutex_t mutex_send = PTHREAD_MUTEX_INITIALIZER;
-
-static int
-setTcpHdrInfo(struct tcp_header_info *thinfo, uint16_t sport, uint16_t dport, uint32_t seq, uint32_t ack, uint8_t flags)
+static int setTcpHdrInfo(struct tcp_header_info *thinfo, uint16_t sport,
+                         uint16_t dport, uint32_t seq, uint32_t ack,
+                         uint8_t flags)
 {
-    if (thinfo == NULL)
-        return -1;
+    if (thinfo == NULL) return -1;
     thinfo->src_port = sport;
     thinfo->dst_port = dport;
     thinfo->seq = seq;
@@ -31,10 +27,10 @@ setTcpHdrInfo(struct tcp_header_info *thinfo, uint16_t sport, uint16_t dport, ui
     return 0;
 }
 
-static int setIpHdrInfo(struct ip_header_info *ipinfo, uint16_t tlen, uint16_t id, uint32_t saddr, uint32_t daddr)
+static int setIpHdrInfo(struct ip_header_info *ipinfo, uint16_t tlen,
+                        uint16_t id, uint32_t saddr, uint32_t daddr)
 {
-    if (ipinfo == NULL)
-        return -1;
+    if (ipinfo == NULL) return -1;
     ipinfo->total_len = tlen;
     ipinfo->id = id;
     ipinfo->saddr = saddr;
@@ -42,22 +38,9 @@ static int setIpHdrInfo(struct ip_header_info *ipinfo, uint16_t tlen, uint16_t i
     return 0;
 }
 
-int tcpListen(int sfd, struct sockaddr_in *l_addr)
-{
-    if (l_addr == NULL)
-        handle_error("tcpListen: argument is NULL\n");
-
-    msgBufferCtl(sfd, NULL, NULL, NULL, MSG_INIT);
-    if (msgBufferCtl(sfd, NULL, l_addr, NULL, MSG_CREATE) == -1)
-        handle_error("tcpListen: msgBufferCtl (MSG_CREATE)\n");
-    flag_listen = 1;
-    return 0;
-}
-
 int tcpConnect(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *dest)
 {
-    if (l_addr == NULL || dest == NULL)
-        return TCP_EARG;
+    if (l_addr == NULL || dest == NULL) return TCP_EARG;
 
     struct packet_info_snd pinfo_s;
     struct packet_info_rcv pinfo_r;
@@ -65,7 +48,8 @@ int tcpConnect(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *dest)
     struct ip_header_info ip_hinfo;
 
     setTcpHdrInfo(&tcp_hinfo, l_addr->sin_port, dest->sin_port, 0, 0, TCP_SYN);
-    setIpHdrInfo(&ip_hinfo, TCP_HLEN + IP_HLEN, 8547, l_addr->sin_addr.s_addr, dest->sin_addr.s_addr);
+    setIpHdrInfo(&ip_hinfo, TCP_HLEN + IP_HLEN, 8547, l_addr->sin_addr.s_addr,
+                 dest->sin_addr.s_addr);
     pinfo_s.data.buf = NULL;
     pinfo_s.data.size = 0;
     pinfo_s.src = l_addr;
@@ -88,7 +72,7 @@ int tcpConnect(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *dest)
             else
                 return TCP_ECALL;
         }
-        if ((len = recvPacket(sfd, &pinfo_r, 2)) < 0)
+        if ((len = recvPacket(sfd, &pinfo_r, 10)) < 0)
         {
             if (len == PACKET_EAGAIN)
                 continue;
@@ -97,11 +81,9 @@ int tcpConnect(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *dest)
         }
         flag_send = 1;
     }
-    if (!flag_send)
-        return TCP_EAGAIN;
+    if (!flag_send) return TCP_EAGAIN;
     flag_send = 0;
-    if (pinfo_r.flags != (uint8_t)(TCP_SYN | TCP_ACK))
-        return TCP_EFLAG;
+    if (pinfo_r.flags != (uint8_t)(TCP_SYN | TCP_ACK)) return TCP_EFLAG;
     tcp_hinfo.flags = TCP_ACK;
     tcp_hinfo.seq = tcp_hinfo.ack = 1;
 
@@ -116,37 +98,40 @@ int tcpConnect(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *dest)
         }
         flag_send = 1;
     }
-    if (!flag_send)
-        return TCP_EAGAIN;
+    if (!flag_send) return TCP_EAGAIN;
     return 0;
 }
 
 int tcpAccept(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *result)
 {
-    if (l_addr == NULL || result == NULL)
-        return TCP_EARG;
+    if (l_addr == NULL || result == NULL) return TCP_EARG;
 
     struct packet_info_snd pinfo_s;
+    struct packet_info_rcv pinfo_r;
     struct tcp_header_info tcp_hinfo;
     struct ip_header_info ip_hinfo;
     struct sockaddr_in *cl = NULL;
     int len;
 
-    if (recvMsgBuf(sfd, buf, l_addr, NULL, 10) == -1)
-        return -1;
+    pinfo_r.src = NULL;
+    pinfo_r.l_addr = l_addr;
+    pinfo_r.data.buf = NULL;
 
-    if ((len = recvPacket(sfd, &pinfo_r, 1)) < 0)
-        return TCP_EAGAIN;
+    if ((len = recvPacket(sfd, &pinfo_r, 10)) < 0) return TCP_EAGAIN;
 
     cl = &pinfo_r.dest;
-    setTcpHdrInfo(&tcp_hinfo, l_addr->sin_port, cl->sin_port, 0, 1, TCP_SYN | TCP_ACK);
-    setIpHdrInfo(&ip_hinfo, TCP_HLEN + IP_HLEN, 8548, l_addr->sin_addr.s_addr, cl->sin_addr.s_addr);
+    setTcpHdrInfo(&tcp_hinfo, l_addr->sin_port, cl->sin_port, 0, 1,
+                  TCP_SYN | TCP_ACK);
+    setIpHdrInfo(&ip_hinfo, TCP_HLEN + IP_HLEN, 8548, l_addr->sin_addr.s_addr,
+                 cl->sin_addr.s_addr);
     pinfo_s.data.buf = NULL;
     pinfo_s.data.size = 0;
     pinfo_s.src = l_addr;
-    pinfo_s.dest = &cl;
+    pinfo_s.dest = cl;
     pinfo_s.th_info = &tcp_hinfo;
     pinfo_s.iph_info = &ip_hinfo;
+
+    pinfo_r.src = cl;
 
     int flag_send = 0;
 
@@ -159,7 +144,7 @@ int tcpAccept(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *result)
             else
                 return TCP_ECALL;
         }
-        if ((len = recvPacket(sfd, &pinfo_r, 2)) < 0)
+        if ((len = recvPacket(sfd, &pinfo_r, 10)) < 0)
         {
             if (len == PACKET_EAGAIN)
                 continue;
@@ -168,18 +153,16 @@ int tcpAccept(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *result)
         }
         flag_send = 1;
     }
-    if (!flag_send)
-        return TCP_EAGAIN;
-    if (pinfo_r.flags != TCP_ACK)
-        return TCP_EFLAG;
+    if (!flag_send) return TCP_EAGAIN;
+    if (pinfo_r.flags != TCP_ACK) return TCP_EFLAG;
     memcpy(result, &pinfo_r.dest, sizeof(struct sockaddr_in));
     return 0;
 }
 
-int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct sockaddr_in *dest, msg_type_t t)
+int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
+            struct sockaddr_in *dest, msg_type_t t)
 {
-    if (l_addr == NULL || dest == NULL)
-        return TCP_EARG;
+    if (l_addr == NULL || dest == NULL) return TCP_EARG;
 
     struct packet_info_snd pinfo_s;
     struct packet_info_rcv pinfo_r;
@@ -190,14 +173,15 @@ int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct 
 
     switch (t)
     {
-    case MSG:
-        flags = TCP_ACK | TCP_PSH;
-        break;
-    default:
-        flags = TCP_FIN;
+        case MSG:
+            flags = TCP_ACK | TCP_PSH;
+            break;
+        default:
+            flags = TCP_FIN;
     }
     setTcpHdrInfo(&tcp_hinfo, l_addr->sin_port, dest->sin_port, 0, 0, flags);
-    setIpHdrInfo(&ip_hinfo, tot_len, 850, l_addr->sin_addr.s_addr, dest->sin_addr.s_addr);
+    setIpHdrInfo(&ip_hinfo, tot_len, 850, l_addr->sin_addr.s_addr,
+                 dest->sin_addr.s_addr);
     pinfo_s.data.size = size;
     pinfo_s.data.buf = buf;
     pinfo_s.src = l_addr;
@@ -221,7 +205,7 @@ int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct 
             else
                 return TCP_ECALL;
         }
-        if ((len_recv = recvPacket(sfd, &pinfo_r, 2)) < 0)
+        if ((len_recv = recvPacket(sfd, &pinfo_r, 10)) < 0)
         {
             if (len_recv == PACKET_EAGAIN)
                 continue;
@@ -230,23 +214,19 @@ int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct 
         }
         flag_send = 1;
     }
-    if (!flag_send)
-        return TCP_EAGAIN;
-    return len_send - IP_HLEN - TCP_HLEN;
+    if (!flag_send) return TCP_EAGAIN;
+    return 0;
 }
 
-int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct sockaddr_in *src)
+int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
+            struct sockaddr_in *src)
 {
-    if (buf == NULL || l_addr == NULL || src == NULL)
-        return TCP_EARG;
+    if (buf == NULL || l_addr == NULL || src == NULL) return TCP_EARG;
 
     struct packet_info_snd pinfo_s;
     struct packet_info_rcv pinfo_r;
     struct tcp_header_info tcp_hinfo;
     struct ip_header_info ip_hinfo;
-    struct tcphdr *tcph = NULL;
-    char *data = NULL;
-    char packet[MTU];
     int tot_len = TCP_HLEN + IP_HLEN;
     int len_send, len_recv, flag_send = 0;
 
@@ -257,7 +237,7 @@ int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct 
 
     for (int i = 0; !flag_send && i < MAX_REPEAT_SEND_PACKET; i++)
     {
-        if ((len_recv = recvPacket(sfd, &pinfo_r, 2)) < 0)
+        if ((len_recv = recvPacket(sfd, &pinfo_r, 10)) < 0)
         {
             if (len_recv == PACKET_EAGAIN)
                 continue;
@@ -266,21 +246,22 @@ int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct 
         }
         flag_send = 1;
     }
-    if (!flag_send)
-        return TCP_EAGAIN;
+    if (!flag_send) return TCP_EAGAIN;
     switch (pinfo_r.flags)
     {
-    case (TCP_ACK | TCP_PSH):
-        tcp_hinfo.flags = TCP_ACK | TCP_PSH;
-        break;
-    case (TCP_FIN):
-        tcp_hinfo.flags = TCP_ACK;
-        break;
-    default:
-        tcp_hinfo.flags = TCP_RST;
+        case (TCP_ACK | TCP_PSH):
+            tcp_hinfo.flags = TCP_ACK | TCP_PSH;
+            break;
+        case (TCP_FIN):
+            tcp_hinfo.flags = TCP_ACK;
+            break;
+        default:
+            tcp_hinfo.flags = TCP_RST;
     }
-    setTcpHdrInfo(&tcp_hinfo, l_addr->sin_port, src->sin_port, 0, 0, tcp_hinfo.flags);
-    setIpHdrInfo(&ip_hinfo, tot_len, 851, l_addr->sin_addr.s_addr, src->sin_addr.s_addr);
+    setTcpHdrInfo(&tcp_hinfo, l_addr->sin_port, src->sin_port, 0, 0,
+                  tcp_hinfo.flags);
+    setIpHdrInfo(&ip_hinfo, tot_len, 851, l_addr->sin_addr.s_addr,
+                 src->sin_addr.s_addr);
     pinfo_s.data.size = 0;
     pinfo_s.data.buf = NULL;
     pinfo_s.src = l_addr;
@@ -289,7 +270,6 @@ int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct 
     pinfo_s.iph_info = &ip_hinfo;
 
     if ((len_send = sendPacket(sfd, &pinfo_s)) < 0)
-        if (len_send != PACKET_EAGAIN)
-            return TCP_ECALL;
-    return len_recv - IP_HLEN - TCP_HLEN;
+        if (len_send != PACKET_EAGAIN) return TCP_ECALL;
+    return 0;
 }

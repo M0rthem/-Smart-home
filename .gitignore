@@ -9,3 +9,6 @@ lib/*
 REQUEST.md
 PASS.txt
 .vscode/
+compile_commands.json
+.clang-format
+.cache/

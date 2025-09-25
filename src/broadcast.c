@@ -1,20 +1,18 @@
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
-#include <sys/time.h>
-#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <broadcast.h>
 #include <netinet/ip.h>
 #include <netinet/udp.h>
-#include <arpa/inet.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
-#include <broadcast.h>
+#include "temperature_sensor.h"
 
 #define BROADCAST_ADDR "255.255.255.255"
-#define BROADCAST_PORT 8888
 #define MTU 476
 
-#define MSG_SEND_CL "{\"ans\": \"WHO S\"}"
+#define MSG_SEND_CL "{\"ask\": \"WHO S\"}"
 #define MSG_SEND_SV "{\"ans\": \"Im S\"}"
 
 #define TV_SEC 2
@@ -31,13 +29,12 @@
 заполняет структуру struct sockaddr_in.
 Если есть ошибка - возвращает -1, иначе 0.
 */
-static int fillSockaddrIn(struct sockaddr_in *sin, char *addr, unsigned short port)
+static int fillSockaddrIn(struct sockaddr_in *sin, char *addr,
+                          unsigned short port)
 {
-    if (sin == NULL || addr == NULL)
-        return -1;
+    if (sin == NULL || addr == NULL) return -1;
     memset(sin, 0, sizeof(struct sockaddr_in));
-    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0)
-        return -1;
+    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0) return -1;
     sin->sin_family = AF_INET;
     sin->sin_port = htons(port);
     return 0;
@@ -47,15 +44,15 @@ static int fillSockaddrIn(struct sockaddr_in *sin, char *addr, unsigned short po
 Создает сокет, устанавливает разрешение на широковещательную рассылку.
 Отправляет пакет на широковещательный адрес (BROADCAST_ADDR:BROADCAST_PORT).
 Если есть ответ от сервера, то клиент напрямую получает пакет от сервера.
-Если ответа нет, то recvfrom ожидает 2 секунды и повторно отправляет пакет на широковещательный адрес.
-Максимум отправленных пакетов на широковещательный адрес: 5. После функция завершается.
-Функция возвращает 0 и записывает данные в sv_addr и sv_port,
-если есть данные от сервера, иначе -1 и выводит ошибку в терминал.
+Если ответа нет, то recvfrom ожидает 2 секунды и повторно отправляет пакет на
+широковещательный адрес. Максимум отправленных пакетов на широковещательный
+адрес: 5. После функция завершается. Функция возвращает 0 и записывает данные в
+sv_addr и sv_port, если есть данные от сервера, иначе -1 и выводит ошибку в
+терминал.
 */
 int recvDataServer(char *sv_addr, uint16_t *sv_port)
 {
-    if (sv_addr == NULL || sv_port == NULL)
-        return -1;
+    if (sv_addr == NULL || sv_port == NULL) return -1;
 
     int sfd;
     struct timeval tv;
@@ -78,12 +75,13 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
     if (setsockopt(sfd, SOL_SOCKET, SO_BROADCAST, &en, sizeof(en)) == -1)
         handle_error("recv_data_server: setsockopt broadcast", -1);
 
-    if (fillSockaddrIn(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
+    if (fillSockaddrIn(&brd, BROADCAST_ADDR, SERVER_PORT) == -1)
         handle_error("recv data server: fill sockaddr in broadcast", -1);
 
     while (1)
     {
-        if (sendto(sfd, MSG_SEND_CL, strlen(MSG_SEND_CL) + 1, 0, (struct sockaddr *)&brd, sizeof(brd)) == -1)
+        if (sendto(sfd, MSG_SEND_CL, strlen(MSG_SEND_CL) + 1, 0,
+                   (struct sockaddr *)&brd, sizeof(brd)) == -1)
             handle_error("recv_data_server: sendto", -1);
         sv_len = sizeof(struct sockaddr_in);
         msg_len = recvfrom(sfd, buf, MTU, 0, (struct sockaddr *)&sv, &sv_len);
@@ -92,15 +90,13 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
         else
         {
             buf[msg_len] = '\0';
-            if (strcmp(buf, MSG_SEND_SV) != 0)
-                continue;
+            if (strcmp(buf, MSG_SEND_SV) != 0) continue;
             if (inet_ntop(AF_INET, &sv.sin_addr, sv_addr, 16) == NULL)
                 handle_error("recv_data_server: inet ntop", -1);
             *sv_port = ntohs(sv.sin_port);
             break;
         }
-        if (count_send == 5)
-            handle_error("recv_data_server: recvfrom", -1);
+        if (count_send == 5) handle_error("recv_data_server: recvfrom", -1);
     }
     shutdown(sfd, SHUT_RDWR);
     return 0;
@@ -116,9 +112,7 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
 */
 void *sendDataServer(void *data)
 {
-    if (data == NULL)
-        return NULL;
-    srand(time(NULL));
+    if (data == NULL) return NULL;
 
     struct brd_thread_info *tinfo = (struct brd_thread_info *)data;
     char *sv_addr = tinfo->addr;
@@ -135,7 +129,7 @@ void *sendDataServer(void *data)
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         handle_error("send_data_server: socket server", NULL);
 
-    if (fillSockaddrIn(&brd, BROADCAST_ADDR, BROADCAST_PORT) == -1)
+    if (fillSockaddrIn(&brd, BROADCAST_ADDR, SERVER_PORT) == -1)
         handle_error("send_data_server: fill sockaddr in broadcast", NULL);
 
     if (bind(sfd_brd, (struct sockaddr *)&brd, sizeof(brd)) == -1)
@@ -150,15 +144,15 @@ void *sendDataServer(void *data)
     while (1)
     {
         cl_len = sizeof(struct sockaddr_in);
-        msg_len = recvfrom(sfd_brd, buf, MTU, 0, (struct sockaddr *)&cl, &cl_len);
-        if (msg_len == -1)
-            handle_error("send_data_server: recvfrom", NULL);
+        msg_len =
+            recvfrom(sfd_brd, buf, MTU, 0, (struct sockaddr *)&cl, &cl_len);
+        if (msg_len == -1) handle_error("send_data_server: recvfrom", NULL);
         buf[msg_len] = '\0';
         write(STDIN_FILENO, buf, strlen(buf));
         write(STDIN_FILENO, "\n", 1);
-        if (strcmp(buf, MSG_SEND_CL) != 0)
-            continue;
-        if (sendto(sfd, MSG_SEND_SV, strlen(MSG_SEND_SV) + 1, 0, (struct sockaddr *)&cl, cl_len) == -1)
+        if (strcmp(buf, MSG_SEND_CL) != 0) continue;
+        if (sendto(sfd, MSG_SEND_SV, strlen(MSG_SEND_SV) + 1, 0,
+                   (struct sockaddr *)&cl, cl_len) == -1)
             handle_error("send_data_server: sendto", NULL);
     }
     return NULL;

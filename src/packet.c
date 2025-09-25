@@ -1,17 +1,17 @@
-#include <string.h>
-#include <unistd.h>
-#include <stdlib.h>
-
-#include <errno.h>
-#include <sys/time.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <arpa/inet.h>
-#include <netinet/ip.h>
-
+#define _DEFAULT_SOURCE
 #include "packet.h"
 
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <netinet/ip.h>
+#include <netinet/tcp.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
 #define SIZE_WIN MTU
 
 static double wtime()
@@ -23,8 +23,7 @@ static double wtime()
 
 static int setIpHeader(struct iphdr *iph, struct ip_header_info *inf)
 {
-    if (iph == NULL || inf == NULL)
-        return -1;
+    if (iph == NULL || inf == NULL) return -1;
     iph->ihl = 5;
     iph->version = 4;
     iph->tos = 0;
@@ -41,8 +40,7 @@ static int setIpHeader(struct iphdr *iph, struct ip_header_info *inf)
 
 static int setTcpHeader(struct tcphdr *tcph, struct tcp_header_info *inf)
 {
-    if (tcph == NULL || inf == NULL)
-        return -1;
+    if (tcph == NULL || inf == NULL) return -1;
     tcph->th_sport = inf->src_port;
     tcph->th_dport = inf->dst_port;
     tcph->th_seq = htonl(inf->seq);
@@ -55,30 +53,32 @@ static int setTcpHeader(struct tcphdr *tcph, struct tcp_header_info *inf)
     return 0;
 }
 
-int checkIph(struct iphdr *iph, struct sockaddr_in *src, struct sockaddr_in *dest)
+int checkIph(struct iphdr *iph, struct sockaddr_in *src,
+             struct sockaddr_in *dest)
 {
-    if (iph == NULL || dest == NULL || iph->version != 4 || iph->protocol != IPPROTO_TCP)
+    if (iph == NULL || dest == NULL || iph->version != 4 ||
+        iph->protocol != IPPROTO_TCP)
         return -1;
     if (src == NULL)
     {
-        if (iph->daddr != dest->sin_addr.s_addr)
-            return -1;
+        if (iph->daddr != dest->sin_addr.s_addr) return -1;
     }
     else
     {
-        if (iph->saddr != src->sin_addr.s_addr || iph->daddr != dest->sin_addr.s_addr)
+        if (iph->saddr != src->sin_addr.s_addr ||
+            iph->daddr != dest->sin_addr.s_addr)
             return -1;
     }
     return 0;
 }
 
-int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src, struct sockaddr_in *dest)
+int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src,
+              struct sockaddr_in *dest)
 {
-    if (tcph == NULL || dest == NULL)
-        return -1;
+    if (tcph == NULL || dest == NULL) return -1;
     if (src == NULL)
     {
-        if (tcph->th_dport != dest->sin_port)
+        if (tcph->th_dport != dest->sin_port || tcph->th_flags != TCP_SYN)
             return -1;
     }
     else
@@ -114,8 +114,7 @@ static uint16_t csum(uint16_t *ptr, int nbytes)
 
 int sendPacket(int sfd, struct packet_info_snd *pinfo)
 {
-    if (pinfo == NULL)
-        return PACKET_EARG;
+    if (pinfo == NULL) return PACKET_EARG;
 
     char buf[MTU] = {0};
     struct iphdr *iph = (struct iphdr *)buf;
@@ -126,7 +125,8 @@ int sendPacket(int sfd, struct packet_info_snd *pinfo)
 
     if (pinfo->data.buf != NULL)
     {
-        memcpy(data, pinfo->data.buf, pinfo->data.size > DATA_LEN ? DATA_LEN : pinfo->data.size);
+        memcpy(data, pinfo->data.buf,
+               pinfo->data.size > DATA_LEN ? DATA_LEN : pinfo->data.size);
         data_len = strlen(data) + 1;
     }
     setTcpHeader(tcph, pinfo->th_info);
@@ -134,10 +134,11 @@ int sendPacket(int sfd, struct packet_info_snd *pinfo)
     tcph->th_sum = csum((uint16_t *)tcph, data_len + TCP_HLEN);
     iph->check = csum((uint16_t *)iph, data_len + TCP_HLEN + IP_HLEN);
 
-    if ((msg_len = sendto(sfd, buf, ntohs(iph->tot_len), 0, (struct sockaddr *)pinfo->dest, sizeof(struct sockaddr_in))) == -1)
+    if ((msg_len = sendto(sfd, buf, ntohs(iph->tot_len), 0,
+                          (struct sockaddr *)pinfo->dest,
+                          sizeof(struct sockaddr_in))) == -1)
     {
-        if (errno == EAGAIN)
-            return PACKET_EAGAIN;
+        if (errno == EAGAIN) return PACKET_EAGAIN;
         return PACKET_ECALL;
     }
     return msg_len;
@@ -145,8 +146,7 @@ int sendPacket(int sfd, struct packet_info_snd *pinfo)
 
 int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
 {
-    if (res == NULL || res->l_addr == NULL || timeval <= 0)
-        return PACKET_EARG;
+    if (res == NULL || res->l_addr == NULL || timeval <= 0) return PACKET_EARG;
 
     char recv_buf[MTU] = {0};
     struct iphdr *iph = (struct iphdr *)recv_buf;
@@ -158,22 +158,25 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
 
     while (1)
     {
-        while ((msg_len = recvfrom(sfd, recv_buf, MTU - 1, 0, NULL, NULL)) == -1)
+        while ((msg_len = recvfrom(sfd, recv_buf, MTU - 1, 0, NULL, NULL)) ==
+               -1)
         {
-            if (wtime() >= end_time)
-                return PACKET_EAGAIN;
+            if (wtime() >= end_time) return PACKET_EAGAIN;
             if (errno == EAGAIN)
+            {
+                struct timespec ping;
+                ping.tv_sec = 0;
+                ping.tv_nsec = 1000;
+                nanosleep(&ping, NULL);
                 continue;
+            }
             else
                 return PACKET_ECALL;
         }
-        if (wtime() >= end_time)
-            return PACKET_EAGAIN;
+        if (wtime() >= end_time) return PACKET_EAGAIN;
         recv_buf[msg_len] = '\0';
-        if (checkIph(iph, res->src, res->l_addr) == -1)
-            continue;
-        if (checkTcph(tcph, res->src, res->l_addr) == -1)
-            continue;
+        if (checkIph(iph, res->src, res->l_addr) == -1) continue;
+        if (checkTcph(tcph, res->src, res->l_addr) == -1) continue;
         data_len = strlen(data);
         if (csum((uint16_t *)tcph, TCP_HLEN + data_len) != 0)
             return PACKET_EAGAIN;
@@ -184,7 +187,7 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
     if (res->data.buf != NULL)
     {
         data_len = res->data.size > data_len ? data_len : res->data.size;
-        memcpy(res->data.buf, data, data_len);
+        strncpy(res->data.buf, data, data_len);
     }
     res->flags = tcph->th_flags;
     res->seq = ntohl(tcph->th_seq);
