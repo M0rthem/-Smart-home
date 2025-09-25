@@ -17,14 +17,14 @@
 #define TOKEN_JSON_SIZE 32
 #define BUF_SIZE 16
 
-#define print_error(msg)                       \
-    do                                         \
-    {                                          \
-        write(STDIN_FILENO, msg, strlen(msg)); \
-        return -1;                             \
+#define handle_error(msg)                       \
+    do                                          \
+    {                                           \
+        write(STDERR_FILENO, msg, strlen(msg)); \
+        return -1;                              \
     } while (0)
 
-#define print_message(msg) write(STDIN_FILENO, msg, strlen(msg))
+#define print_message(msg) write(STDOUT_FILENO, msg, strlen(msg))
 
 typedef enum
 {
@@ -33,8 +33,7 @@ typedef enum
     LIGHT_ACCIDENT,
 } state_light_t;
 
-static void
-sigintHandler()
+static void sigintHandler(int sig __attribute__((unused)))
 {
     print_message("Light controller: exit.\n");
     exit(EXIT_SUCCESS);
@@ -121,7 +120,7 @@ static int handlerLightController(int sfd, char *data, struct sockaddr_in *l_add
     while (1)
     {
         if (tcpRecv(sfd, data, DATA_SIZE, l_addr, sv) == -1)
-            print_error("Light controller: error recv data from the server.\n");
+            handle_error("Light controller: error recv data from the server.\n");
         jGetVal(data, "cmd", value);
         if (strcmp(value, "accident") == 0)
         {
@@ -153,12 +152,12 @@ static int handlerLightController(int sfd, char *data, struct sockaddr_in *l_add
         {
             buildJson(data, "\"CC\"", NULL, NULL);
             tcpSend(sfd, data, strlen(data), l_addr, sv, EXIT);
-            print_error("Light controller: recv unknown command.\n");
+            handle_error("Light controller: recv unknown command.\n");
         }
         if (parse(data) == -1)
-            print_error("Light controller: error parse json for send data.\n");
+            handle_error("Light controller: error parse json for send data.\n");
         if (tcpSend(sfd, data, strlen(data), l_addr, sv, MSG) == -1)
-            print_error("Light controller: send command to the server.\n");
+            handle_error("Light controller: send command to the server.\n");
     }
     return 0;
 }
@@ -169,29 +168,29 @@ static int runLightController(char *argv[])
     uint16_t sv_port;
 
     if (recvDataServer(sv_addr, &sv_port) == -1)
-        print_error("Light controller: error recv data from the server.\n");
+        handle_error("Light controller: error recv data from the server.\n");
 
     int sfd;
     struct sockaddr_in sv, l_addr;
     char data[DATA_SIZE];
 
     if ((sfd = createRawSocket()) == -1)
-        print_error("Light controller: error create raw socket.\n");
+        handle_error("Light controller: error create raw socket.\n");
 
     if (fillSockaddrIn(&sv, sv_addr, sv_port) == -1)
-        print_error("Light controller: error fill sockaddr_in for server.\n");
+        handle_error("Light controller: error fill sockaddr_in for server.\n");
     if (fillSockaddrIn(&l_addr, "0.0.0.0", getrand(42500, 57500)) == -1)
-        print_error("Light controller: error fill sockaddr_in for local addr.\n");
+        handle_error("Light controller: error fill sockaddr_in for local addr.\n");
 
     if (tcpConnect(sfd, &l_addr, &sv) == -1)
-        print_error("Light controller: error connection to the server.\n");
+        handle_error("Light controller: error connection to the server.\n");
 
     buildJson(data, "C", argv[1], NULL);
     if (parse(data) == -1)
-        print_error("Light controller: error parse json for connect.\n");
+        handle_error("Light controller: error parse json for connect.\n");
 
     if (tcpSend(sfd, data, strlen(data), &l_addr, &sv, MSG) == -1)
-        print_error("Light controller: error send connect json to the server.\n");
+        handle_error("Light controller: error send connect json to the server.\n");
 
     if (handlerLightController(sfd, data, &l_addr, &sv) == -1)
         return -1;
@@ -201,7 +200,7 @@ static int runLightController(char *argv[])
 int main(int argc, char *argv[])
 {
     if (argc != 2)
-        print_error("Incorrect arguments.\n");
+        handle_error("Incorrect arguments.\n");
     print_message("Light controller: run.\n");
 
     signal(SIGINT, sigintHandler);
