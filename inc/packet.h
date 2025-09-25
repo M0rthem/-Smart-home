@@ -58,7 +58,14 @@ enum
     TCP_ACK = 0x10,
 };
 
+enum
+{
+    PACKET_EAGAIN = -3, /* неправильная контрольная сумма/закончилось время. */
+    PACKET_ECALL,       /* ошибки с recvfrom/sendto. */
+    PACKET_EARG,        /* несоответствие аргументов. */
+};
+
 int sendPacket(int sfd, struct packet_info_snd *pinfo);
-int recvPacket(int sfd, struct packet_info_rcv *res);
+int recvPacket(int sfd, struct packet_info_rcv *res, int timeval);
 
 #endif
