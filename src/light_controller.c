@@ -1,5 +1,6 @@
 #include <arpa/inet.h>
 #include <broadcast.h>
+#include <fcntl.h>
 #include <jparce.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -93,6 +94,8 @@ static int createRawSocket()
     if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_TCP)) == -1) return -1;
     if (setsockopt(sfd, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)) == -1)
         return -1;
+    int flags = fcntl(sfd, F_GETFL);
+    if (fcntl(sfd, F_SETFL, flags | O_NONBLOCK) == -1) return -1;
     return sfd;
 }
 
@@ -120,9 +123,9 @@ static int handlerLightController(int sfd, char *data,
 
     while (1)
     {
-        if (tcpRecv(sfd, data, DATA_SIZE, l_addr, sv) == -1)
-            handle_error(
-                "Light controller: error recv data from the server.\n");
+        while ((tcpRecv(sfd, data, DATA_SIZE, l_addr, sv) == TCP_EAGAIN))
+            continue;
+
         jGetVal(data, "cmd", value);
         if (strcmp(value, "accident") == 0)
         {
@@ -155,9 +158,6 @@ static int handlerLightController(int sfd, char *data,
         }
         else
         {
-            buildJson(data, "\"CC\"", NULL, NULL);
-            tcpSend(sfd, data, strlen(data), l_addr, sv, EXIT);
-            handle_error("Light controller: recv unknown command.\n");
             handle_error("Light controller: recv unknown command.\n");
         }
         if (parse(data) == -1)

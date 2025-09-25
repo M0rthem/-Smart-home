@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 #include "packet.h"
 
 #include <arpa/inet.h>
@@ -9,8 +10,8 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
-
 #define SIZE_WIN MTU
 
 static double wtime()
@@ -77,7 +78,8 @@ int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src,
     if (tcph == NULL || dest == NULL) return -1;
     if (src == NULL)
     {
-        if (tcph->th_dport != dest->sin_port) return -1;
+        if (tcph->th_dport != dest->sin_port || tcph->th_flags != TCP_SYN)
+            return -1;
     }
     else
     {
@@ -161,7 +163,13 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
         {
             if (wtime() >= end_time) return PACKET_EAGAIN;
             if (errno == EAGAIN)
+            {
+                struct timespec ping;
+                ping.tv_sec = 0;
+                ping.tv_nsec = 1000;
+                nanosleep(&ping, NULL);
                 continue;
+            }
             else
                 return PACKET_ECALL;
         }
@@ -179,7 +187,7 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
     if (res->data.buf != NULL)
     {
         data_len = res->data.size > data_len ? data_len : res->data.size;
-        memcpy(res->data.buf, data, data_len);
+        strncpy(res->data.buf, data, data_len);
     }
     res->flags = tcph->th_flags;
     res->seq = ntohl(tcph->th_seq);

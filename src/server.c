@@ -312,6 +312,8 @@ int main()
     }
     int one = 1;
     setsockopt(tcp_socket_sender, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one));
+    int flags = fcntl(tcp_socket_sender, F_GETFL);
+    if (fcntl(tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1) return -1;
     signal(SIGINT, sigHandle);
     pthread_t tid_accepter_TCP, tid_handler_udp;
     pthread_create(&tid_accepter_TCP, NULL, accepterTCP, NULL);
@@ -456,6 +458,12 @@ int connectionDevice(struct sockaddr_in client, device_type type,
                 int one = 1;
                 setsockopt(devices[i].tcp_fd, IPPROTO_IP, IP_HDRINCL, &one,
                            sizeof(one));
+                int flags = fcntl(devices[i].tcp_fd, F_GETFL);
+                if (fcntl(devices[i].tcp_fd, F_SETFL, flags | O_NONBLOCK) == -1)
+                {
+                    unlock_tcp_devices();
+                    return -1;
+                }
             }
             char log_msg[100];
             const char *type_str = (type == TS) ? "TS" : "LC";

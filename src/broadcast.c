@@ -7,11 +7,9 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#include "config.h"
-// #include "temperature_sensor.h"
+#include "temperature_sensor.h"
 
 #define BROADCAST_ADDR "255.255.255.255"
-#define BROADCAST_PORT 8888
 #define MTU 476
 
 #define MSG_SEND_CL "{\"ask\": \"WHO S\"}"
@@ -19,19 +17,13 @@
 
 #define TV_SEC 2
 
-#define handle_error(msg, retval)                   \
-    do                                              \
-    {                                               \
-        write(STDERR_FILENO, msg, strlen(msg));     \
-        write(STDERR_FILENO, "\n", 1);              \
-        return retval;                              \
-        #define handle_error(msg, retval) do        \
-        {                                           \
-            write(STDERR_FILENO, msg, strlen(msg)); \
-            write(STDERR_FILENO, "\n", 1);          \
-            return retval;                          \
-        }                                           \
-        while (0)
+#define handle_error(msg, retval)               \
+    do                                          \
+    {                                           \
+        write(STDERR_FILENO, msg, strlen(msg)); \
+        write(STDERR_FILENO, "\n", 1);          \
+        return retval;                          \
+    } while (0)
 
 /*
 заполняет структуру struct sockaddr_in.
@@ -73,18 +65,15 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
 
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         handle_error("recv_data_server: socket", -1);
-    handle_error("recv_data_server: socket", -1);
 
     tv.tv_sec = TV_SEC;
     tv.tv_usec = 0;
 
     if (setsockopt(sfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1)
         handle_error("recv_data_server: setsockopt timeval", -1);
-    handle_error("recv_data_server: setsockopt timeval", -1);
 
     if (setsockopt(sfd, SOL_SOCKET, SO_BROADCAST, &en, sizeof(en)) == -1)
         handle_error("recv_data_server: setsockopt broadcast", -1);
-    handle_error("recv_data_server: setsockopt broadcast", -1);
 
     if (fillSockaddrIn(&brd, BROADCAST_ADDR, SERVER_PORT) == -1)
         handle_error("recv data server: fill sockaddr in broadcast", -1);
@@ -104,7 +93,6 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
             if (strcmp(buf, MSG_SEND_SV) != 0) continue;
             if (inet_ntop(AF_INET, &sv.sin_addr, sv_addr, 16) == NULL)
                 handle_error("recv_data_server: inet ntop", -1);
-            handle_error("recv_data_server: inet ntop", -1);
             *sv_port = ntohs(sv.sin_port);
             break;
         }
@@ -138,25 +126,20 @@ void *sendDataServer(void *data)
 
     if ((sfd_brd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         handle_error("send_data_server: socket broadcast", NULL);
-    handle_error("send_data_server: socket broadcast", NULL);
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         handle_error("send_data_server: socket server", NULL);
-    handle_error("send_data_server: socket server", NULL);
 
     if (fillSockaddrIn(&brd, BROADCAST_ADDR, SERVER_PORT) == -1)
         handle_error("send_data_server: fill sockaddr in broadcast", NULL);
 
     if (bind(sfd_brd, (struct sockaddr *)&brd, sizeof(brd)) == -1)
         handle_error("send_data_server: bind broadcast", NULL);
-    handle_error("send_data_server: bind broadcast", NULL);
 
     if (fillSockaddrIn(&sv, sv_addr, sv_port) == -1)
         handle_error("send data server: fill sockaddr in server", NULL);
-    handle_error("send data server: fill sockaddr in server", NULL);
 
     if (bind(sfd, (struct sockaddr *)&sv, sizeof(sv)) == -1)
         handle_error("send_data_server: bind server", NULL);
-    handle_error("send_data_server: bind server", NULL);
 
     while (1)
     {
