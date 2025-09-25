@@ -11,9 +11,6 @@
 #define TS_MSGS "TS"
 #define SEND_MSG "send"
 
-#define IM_S "{\"ans\": \"Im S\"}"
-#define IM_S_SIZE sizeof(IM_S)
-
 typedef enum proto_type
 {
     TCP,

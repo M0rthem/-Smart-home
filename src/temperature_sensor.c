@@ -1,17 +1,19 @@
 #define _GNU_SOURCE
-#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/ip.h>
 #include <netinet/udp.h>
-#include <unistd.h>
 #include <signal.h>
-#include <time.h>
-#include <sys/time.h>
-#include <fcntl.h>
-#include <string.h>
-#include <stdlib.h>
-#include <arpa/inet.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <temperature_sensor.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "encrypt.h"
 
 static int sock = -1;
 static int log_fd = -1;
@@ -20,7 +22,8 @@ static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
 
 // Ввычисление контрольной суммы UDP
-unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr, in_addr_t dest_addr)
+unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
+                            in_addr_t dest_addr)
 {
     unsigned long sum = 0;
     struct udp_pseudo_header
@@ -72,13 +75,13 @@ unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr, in_
     return (unsigned short)(~sum);
 }
 
-void sigint_handler(int sig) // обработчик Ctrl+C
+void sigint_handler(int sig)  // обработчик Ctrl+C
 {
     (void)sig;
     shutdown_flag = 1;
 }
 
-void log_message(const char *msg, size_t len) // Логгер
+void log_message(const char *msg, size_t len)  // Логгер
 {
     if (log_fd != -1 && len > 0)
     {
@@ -87,26 +90,29 @@ void log_message(const char *msg, size_t len) // Логгер
     }
 }
 
-void build_json(char *buf, const char *cmd, double val) // Формирование JSON-пакета
+void build_json(char *buf, const char *cmd,
+                double val)  // Формирование JSON-пакета
 {
     char temp_str[16];
     snprintf(temp_str, sizeof(temp_str), "%.1f", val);
 
     if (strcmp(cmd, "send") == 0)
     {
-        snprintf(buf, BUFFER_SIZE,
-                 "{\"type\": \"TS\", \"cmd\": \"%s\", \"dev\": \"%s\", \"val\": %s}",
-                 cmd, device_name, temp_str);
+        snprintf(
+            buf, BUFFER_SIZE,
+            "{\"type\": \"TS\", \"cmd\": \"%s\", \"dev\": \"%s\", \"val\": %s}",
+            cmd, device_name, temp_str);
     }
     else
     {
         snprintf(buf, BUFFER_SIZE,
-                 "{\"type\": \"TS\", \"cmd\": \"%s\", \"dev\": \"%s\"}",
-                 cmd, device_name);
+                 "{\"type\": \"TS\", \"cmd\": \"%s\", \"dev\": \"%s\"}", cmd,
+                 device_name);
     }
 }
 
-ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *dest_addr)
+ssize_t send_udp_packet(const char *data, size_t data_len,
+                        struct sockaddr_in *dest_addr)
 {
     // Формирование полного UDP-пакета с заголовком
     char packet[BUFFER_SIZE];
@@ -124,29 +130,42 @@ ssize_t send_udp_packet(const char *data, size_t data_len, struct sockaddr_in *d
     // КС
     in_addr_t src_ip = INADDR_ANY;
     in_addr_t dst_ip = dest_addr->sin_addr.s_addr;
-    udph->check = udp_checksum(packet, sizeof(struct udphdr) + data_len, src_ip, dst_ip);
+    udph->check =
+        udp_checksum(packet, sizeof(struct udphdr) + data_len, src_ip, dst_ip);
 
     // Отправка
     return sendto(sock, packet, sizeof(struct udphdr) + data_len, 0,
                   (struct sockaddr *)dest_addr, sizeof(*dest_addr));
 }
 
-void send_connect() // Функция для подключения
+void send_connect()  // Функция для подключения
 {
     char json_buf[BUFFER_SIZE];
     build_json(json_buf, "C", 0.0);
-    ssize_t sent = send_udp_packet(json_buf, strlen(json_buf), &server_addr);
+    char buf_enc[BUFFER_SIZE];
+    if (Encrypt(json_buf, strlen(json_buf), buf_enc, sizeof(buf_enc)))
+    {
+        log_message("cannot enc msg", 15);
+        return;
+    }
+    ssize_t sent = send_udp_packet(buf_enc, strlen(buf_enc), &server_addr);
     if (sent >= 0)
     {
         log_message(json_buf, strlen(json_buf));
     }
 }
 
-void send_disconnect() // Функция для отключения
+void send_disconnect()  // Функция для отключения
 {
     char json_buf[BUFFER_SIZE];
     build_json(json_buf, "CC", 0.0);
-    ssize_t sent = send_udp_packet(json_buf, strlen(json_buf), &server_addr);
+    char buff_enc[BUFFER_SIZE];
+    if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+    {
+        log_message("cannot encrypt msg", 19);
+        return;
+    }
+    ssize_t sent = send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
     if (sent >= 0)
     {
         log_message(json_buf, strlen(json_buf));
@@ -156,12 +175,19 @@ void send_disconnect() // Функция для отключения
 
 int find_server()
 {
-    const char *who_server = "{\"ask\": \"WHO S\"}";
+    char who_server[] = "{\"ask\": \"WHO S\"}";
     int retries = 0;
 
+    char encrypted_who_server[25];
+    if (Encrypt(who_server, strlen(who_server) + 1, encrypted_who_server,
+                sizeof(encrypted_who_server)))
+    {
+        log_message("Cannot encrypt msg", 18);
+    }
     while (retries < 5 && !shutdown_flag)
     {
-        ssize_t sent = send_udp_packet(who_server, strlen(who_server), &bc_addr);
+        ssize_t sent = send_udp_packet(encrypted_who_server,
+                                       strlen(encrypted_who_server), &bc_addr);
         if (sent < 0)
         {
             log_message("Broadcast send failed", 19);
@@ -190,24 +216,32 @@ int find_server()
 
             if (ip_header_len + sizeof(struct udphdr) > (size_t)recv_len)
             {
-                continue; // Невалидный пакет
+                continue;  // Невалидный пакет
             }
 
-            /* struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len); error Makefile */
+            struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
             char *payload = recv_buf + ip_header_len + sizeof(struct udphdr);
-            size_t payload_len = recv_len - ip_header_len - sizeof(struct udphdr);
+            size_t payload_len =
+                recv_len - ip_header_len - sizeof(struct udphdr);
 
-            if (payload_len > 0)
+            if (payload_len > 0 && htons(udph->source) == SERVER_PORT)
             {
                 payload[payload_len] = '\0';
-                if (strstr(payload, "{\"ans\": \"Im S\"}") != NULL)
+                char get_msg[BUFFER_SIZE];
+                if (Decrypt(payload, payload_len, get_msg, sizeof(get_msg)))
+                {
+                    log_message("Cannot dcrypt msg", 18);
+                    continue;
+                }
+                if (strstr(get_msg, "{\"ans\": \"Im S\"}") != NULL)
                 {
                     server_addr = from_addr;
                     server_addr.sin_port = htons(SERVER_PORT);
 
                     char port_msg[50];
                     snprintf(port_msg, sizeof(port_msg),
-                             "Server found on port %d", ntohs(server_addr.sin_port));
+                             "Server found on port %d",
+                             ntohs(server_addr.sin_port));
                     log_message(port_msg, strlen(port_msg));
                     return 0;
                 }
@@ -231,8 +265,7 @@ int main(int argc, char *argv[])
 
     srand(time(NULL));
     log_fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (log_fd < 0)
-        return 1;
+    if (log_fd < 0) return 1;
 
     signal(SIGINT, sigint_handler);
 
@@ -287,7 +320,8 @@ int main(int argc, char *argv[])
     // --- ОСНОВНОЙ ЦИКЛ ---
     while (!shutdown_flag)
     {
-        double temp = TEMP_MIN + (double)rand() / RAND_MAX * (TEMP_MAX - TEMP_MIN);
+        double temp =
+            TEMP_MIN + (double)rand() / RAND_MAX * (TEMP_MAX - TEMP_MIN);
 
         // Эмуляция АЦП
         struct timespec ts_delay = {0, SEND_DELAY_MS};
@@ -297,8 +331,14 @@ int main(int argc, char *argv[])
         char json_buf[BUFFER_SIZE];
         build_json(json_buf, "send", temp);
         log_message(json_buf, strlen(json_buf));
-
-        ssize_t sent = send_udp_packet(json_buf, strlen(json_buf), &server_addr);
+        char buff_enc[BUFFER_SIZE];
+        if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+        {
+            log_message("cannot enrypt msg", 18);
+        }
+        printf("%s\n", buff_enc);
+        ssize_t sent =
+            send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
         if (sent < 0)
         {
             log_message("Send failed, retrying", 18);

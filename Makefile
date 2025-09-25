@@ -31,6 +31,8 @@ OBJ_LIGHT_CONTROLLER = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_LIGHT_CONTROLLE
 
 JPARCE_LIB = $(LIB)/libjparce.a
 TCP_LIB = $(LIB)/tcp.a
+ENCRYPT_LIB = $(LIB)/encrypt.a
+
 SERVER = $(BIN)/server
 TEMP_SENSOR = $(BIN)/temperature_sensor
 LIGHT_CONTROLLER = $(BIN)/light_controller
@@ -43,13 +45,16 @@ $(JPARCE_LIB): $(OBJ_JPARCE)
 $(TCP_LIB): $(OBJ_TCP)
 	ar rcs $@ $^
 
-$(SERVER): $(OBJ_SERVER) $(JPARCE_LIB) $(TCP_LIB)
+$(ENCRYPT_LIB): $(OBJ_ENCRYPT)
+	ar rcs $@ $^
+
+$(SERVER): $(OBJ_SERVER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
 
-$(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB)
-	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $(OBJ_TEMP_SENSOR) -L $(LIB)
+$(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB) $(ENCRYPT_LIB)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
 
-$(LIGHT_CONTROLLER): $(OBJ_LIGHT_CONTROLLER) $(JPARCE_LIB) $(TCP_LIB)
+$(LIGHT_CONTROLLER): $(OBJ_LIGHT_CONTROLLER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
 
 $(OBJ)/%.o: $(SRC)/%.c

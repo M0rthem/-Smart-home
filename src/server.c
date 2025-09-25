@@ -25,9 +25,12 @@
 
 #include "config.h"
 #include "devices.h"
+#include "encrypt.h"
 #include "jparce.h"
 #include "tcp.h"
 #include "temperature_sensor.h"
+
+#define MAX_PACKET_PAYLOAD_SIZE 1024
 
 device_t devices_udp[MAX_DEVICE] = {0};
 device_t devices_tcp[MAX_DEVICE] = {0};
@@ -193,7 +196,7 @@ void *HandlerUDP(void *args)
 {
     (void)args;
 
-    char packet[1024];
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
     struct sockaddr_in client;
     socklen_t clientLen = sizeof(client);
     struct pollfd fds[1];
@@ -220,12 +223,11 @@ void *HandlerUDP(void *args)
             client.sin_port = udph->source;
             int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
             char json[MAX_JSON_SIZE + 1];
-            if (payload_len > MAX_JSON_SIZE)
+            if (Decrypt(payload, payload_len, json, sizeof(json)))
             {
-                continue; /*very big data in packet*/
+                logg(logfile, "Cannot decrypt msg\n");
+                continue;
             }
-            memcpy(json, payload, payload_len);
-            json[payload_len] = '\0';
             recvManager(json, client, UDP);
         }
     }
@@ -365,11 +367,19 @@ int main()
 /*отправка клиенту сообщение IM S*/
 int sendDeclare(struct sockaddr_in client)
 {
-    int packet_size = IM_S_SIZE + UDP_HDR_LEN;
-    char packet[IM_S_SIZE + UDP_HDR_LEN];
+    char im_s_msg[] = "{\"ans\": \"Im S\"}";
+    size_t im_s_msg_size = strlen(im_s_msg);
+    char im_s_msg_enc[50];
+    if (Encrypt(im_s_msg, im_s_msg_size, im_s_msg_enc, sizeof(im_s_msg_enc)))
+    {
+        logg(logfile, "cannot encrypt Im S msg\n");
+        return -1;
+    }
+    int packet_size = strlen(im_s_msg_enc) + UDP_HDR_LEN;
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
     setDefaultUdp((struct udphdr *)packet, packet_size, ntohs(client.sin_port));
     char *ans = packet + sizeof(struct udphdr);
-    memcpy(ans, IM_S, IM_S_SIZE);
+    memcpy(ans, im_s_msg_enc, strlen(im_s_msg_enc));
     if (sendto(udp_socket, &packet, packet_size, 0, (struct sockaddr *)&client,
                sizeof(client)) == -1)
     {
