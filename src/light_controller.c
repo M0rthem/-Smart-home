@@ -24,6 +24,7 @@
     } while (0)
 
 #define print_message(msg) write(STDOUT_FILENO, msg, strlen(msg))
+#define print_message(msg) write(STDOUT_FILENO, msg, strlen(msg))
 
 typedef enum
 {
@@ -156,6 +157,7 @@ static int handlerLightController(int sfd, char *data,
         {
             buildJson(data, "\"CC\"", NULL, NULL);
             tcpSend(sfd, data, strlen(data), l_addr, sv, EXIT);
+            handle_error("Light controller: recv unknown command.\n");
             handle_error("Light controller: recv unknown command.\n");
         }
         if (parse(data) == -1)

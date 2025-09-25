@@ -2,6 +2,7 @@
 #define _PACKET_H_
 
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 
 #define MTU 476
 #define TCP_HLEN 20
@@ -41,6 +42,7 @@ struct packet_info_snd
 
 struct packet_info_rcv
 {
+    char *packet;
     struct packet_data data;
     struct sockaddr_in *src;
     struct sockaddr_in *l_addr;
@@ -58,7 +60,14 @@ enum
     TCP_ACK = 0x10,
 };
 
+enum
+{
+    PACKET_EAGAIN = -3, /* неправильная контрольная сумма/закончилось время. */
+    PACKET_ECALL,       /* ошибки с recvfrom/sendto. */
+    PACKET_EARG,        /* несоответствие аргументов. */
+};
+
 int sendPacket(int sfd, struct packet_info_snd *pinfo);
-int recvPacket(int sfd, struct packet_info_rcv *res);
+int recvPacket(int sfd, struct packet_info_rcv *res, int timeval);
 
 #endif
