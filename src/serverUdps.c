@@ -1,5 +1,7 @@
 #include <server.h>
 
+#include "config.h"
+
 /*обрабатывает отделяя все необходимые заголовочники и само сообщение*/
 void getPacketElements(char *packet, struct iphdr **iph, struct udphdr **udph,
                        char **payload)

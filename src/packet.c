@@ -1,22 +1,19 @@
 #define _DEFAULT_SOURCE
-#include <string.h>
-#include <unistd.h>
-#include <stdlib.h>
-
-#include <sys/socket.h>
-#include <netinet/tcp.h>
-#include <netinet/in.h>
 #include <arpa/inet.h>
+#include <netinet/in.h>
 #include <netinet/ip.h>
-
+#include <netinet/tcp.h>
 #include <packet.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #define SIZE_WIN MTU
 
 static int setIpHeader(struct iphdr *iph, struct ip_header_info *inf)
 {
-    if (iph == NULL || inf == NULL)
-        return -1;
+    if (iph == NULL || inf == NULL) return -1;
     iph->ihl = 5;
     iph->version = 4;
     iph->tos = 0;
@@ -33,8 +30,7 @@ static int setIpHeader(struct iphdr *iph, struct ip_header_info *inf)
 
 static int setTcpHeader(struct tcphdr *tcph, struct tcp_header_info *inf)
 {
-    if (tcph == NULL || inf == NULL)
-        return -1;
+    if (tcph == NULL || inf == NULL) return -1;
     tcph->th_sport = inf->src_port;
     tcph->th_dport = inf->dst_port;
     tcph->th_seq = htonl(inf->seq);
@@ -47,27 +43,29 @@ static int setTcpHeader(struct tcphdr *tcph, struct tcp_header_info *inf)
     return 0;
 }
 
-static int checkIph(struct iphdr *iph, struct sockaddr_in *src, struct sockaddr_in *dest)
+static int checkIph(struct iphdr *iph, struct sockaddr_in *src,
+                    struct sockaddr_in *dest)
 {
-    if (iph == NULL || dest == NULL || iph->version != 4 || iph->protocol != IPPROTO_TCP)
+    if (iph == NULL || dest == NULL || iph->version != 4 ||
+        iph->protocol != IPPROTO_TCP)
         return -1;
     if (src == NULL)
     {
-        if (iph->daddr != dest->sin_addr.s_addr)
-            return -1;
+        if (iph->daddr != dest->sin_addr.s_addr) return -1;
     }
     else
     {
-        if (iph->saddr != src->sin_addr.s_addr || iph->daddr != dest->sin_addr.s_addr)
+        if (iph->saddr != src->sin_addr.s_addr ||
+            iph->daddr != dest->sin_addr.s_addr)
             return -1;
     }
     return 0;
 }
 
-static int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src, struct sockaddr_in *dest)
+static int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src,
+                     struct sockaddr_in *dest)
 {
-    if (tcph == NULL || dest == NULL)
-        return -1;
+    if (tcph == NULL || dest == NULL) return -1;
     if (src == NULL)
     {
         if (tcph->th_dport != dest->sin_port || tcph->th_flags != TCP_SYN)
@@ -106,8 +104,7 @@ static uint16_t csum(uint16_t *ptr, int nbytes)
 
 int sendPacket(int sfd, struct packet_info_snd *pinfo)
 {
-    if (pinfo == NULL)
-        return -1;
+    if (pinfo == NULL) return -1;
 
     char buf[MTU] = {0};
     struct iphdr *iph = (struct iphdr *)buf;
@@ -117,22 +114,23 @@ int sendPacket(int sfd, struct packet_info_snd *pinfo)
 
     if (pinfo->data.buf != NULL)
     {
-        strncpy(data, pinfo->data.buf, pinfo->data.size > DATA_LEN ? DATA_LEN : pinfo->data.size);
+        strncpy(data, pinfo->data.buf,
+                pinfo->data.size > DATA_LEN ? DATA_LEN : pinfo->data.size);
         data_len = strlen(data) + 1;
     }
     setTcpHeader(tcph, pinfo->th_info);
     setIpHeader(iph, pinfo->iph_info);
     tcph->th_sum = csum((uint16_t *)tcph, data_len + TCP_HLEN);
     iph->check = csum((uint16_t *)iph, data_len + TCP_HLEN + IP_HLEN);
-    if (sendto(sfd, buf, ntohs(iph->tot_len), 0, (struct sockaddr *)pinfo->dest, sizeof(struct sockaddr_in)) == -1)
+    if (sendto(sfd, buf, ntohs(iph->tot_len), 0, (struct sockaddr *)pinfo->dest,
+               sizeof(struct sockaddr_in)) == -1)
         return -1;
     return 0;
 }
 
 int recvPacket(int sfd, struct packet_info_rcv *res)
 {
-    if (res == NULL || res->l_addr == NULL)
-        return -1;
+    if (res == NULL || res->l_addr == NULL) return -1;
 
     char recv_buf[MTU] = {0};
     struct iphdr *iph = (struct iphdr *)recv_buf;
@@ -146,13 +144,10 @@ int recvPacket(int sfd, struct packet_info_rcv *res)
         if ((msg_len = recvfrom(sfd, recv_buf, MTU, 0, NULL, NULL)) == -1)
             return -1;
         recv_buf[msg_len] = '\0';
-        if (checkIph(iph, res->src, res->l_addr) == -1)
-            continue;
-        if (checkTcph(tcph, res->src, res->l_addr) == -1)
-            continue;
+        if (checkIph(iph, res->src, res->l_addr) == -1) continue;
+        if (checkTcph(tcph, res->src, res->l_addr) == -1) continue;
         data_len = strlen(data);
-        if (csum((uint16_t *)tcph, TCP_HLEN + data_len) != 0)
-            return -1;
+        if (csum((uint16_t *)tcph, TCP_HLEN + data_len) != 0) return -1;
         if (csum((uint16_t *)iph, TCP_HLEN + IP_HLEN + data_len) != 0)
             return -1;
         if (res->data.buf != NULL)
