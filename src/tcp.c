@@ -14,9 +14,8 @@
 
 #define MAX_REPEAT_SEND_PACKET 3
 
-static int setTcpHdrInfo(struct tcp_header_info *thinfo, uint16_t sport,
-                         uint16_t dport, uint32_t seq, uint32_t ack,
-                         uint8_t flags)
+int setTcpHdrInfo(struct tcp_header_info *thinfo, uint16_t sport,
+                  uint16_t dport, uint32_t seq, uint32_t ack, uint8_t flags)
 {
     if (thinfo == NULL) return -1;
     thinfo->src_port = sport;
@@ -27,8 +26,8 @@ static int setTcpHdrInfo(struct tcp_header_info *thinfo, uint16_t sport,
     return 0;
 }
 
-static int setIpHdrInfo(struct ip_header_info *ipinfo, uint16_t tlen,
-                        uint16_t id, uint32_t saddr, uint32_t daddr)
+int setIpHdrInfo(struct ip_header_info *ipinfo, uint16_t tlen, uint16_t id,
+                 uint32_t saddr, uint32_t daddr)
 {
     if (ipinfo == NULL) return -1;
     ipinfo->total_len = tlen;
