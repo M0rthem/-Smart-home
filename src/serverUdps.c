@@ -1,3 +1,6 @@
+#include <netinet/ip.h>
+#include <netinet/udp.h>
+
 #include <server.h>
 
 #include "config.h"
