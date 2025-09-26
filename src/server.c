@@ -1,8 +1,9 @@
+#include "packet.h"
 #define _GNU_SOURCE
 
-#include "server.h"
-
 #include <arpa/inet.h>
+
+#include "server.h"
 // #include <bits/pthreadtypes.h>
 #include <ctype.h>
 #include <fcntl.h>
@@ -25,9 +26,12 @@
 
 #include "config.h"
 #include "devices.h"
+#include "encrypt.h"
 #include "jparce.h"
 #include "tcp.h"
 #include "temperature_sensor.h"
+
+#define MAX_PACKET_PAYLOAD_SIZE 1024
 
 device_t devices_udp[MAX_DEVICE] = {0};
 device_t devices_tcp[MAX_DEVICE] = {0};
@@ -105,11 +109,20 @@ void *accepterTCP(void *arg)
         {
             continue;
         }
-        char json[MAX_JSON_SIZE + 1];
-        if (tcpRecv(tcp_socket_accepter, json, sizeof(json), &laddr, &cli))
+        char buff[MAX_PACKET_PAYLOAD_SIZE];
+        int size_buff;
+        if (tcpRecv(tcp_socket_accepter, buff, sizeof(buff), &laddr, &cli,
+                    &size_buff))
         {
             continue;
         }
+        char json[MAX_JSON_SIZE];
+
+        if (Decrypt(buff, size_buff, json, sizeof(json)))
+        {
+            logg(logfile, "cannot decrypt masg\n");
+        }
+
         char buff_type[15];
         device_type type;
         if (jGetVal(json, "type", buff_type))
@@ -139,7 +152,7 @@ void *accepterTCP(void *arg)
     return NULL;
 }
 
-int getLightId(int id, int numberLight)
+int getLightId(int id, int numberLight, int is_on)
 {
     lock_tcp_devices();
     int id_dev = 0;
@@ -171,21 +184,29 @@ int getLightId(int id, int numberLight)
 
     char json[MAX_JSON_SIZE + 1];
     snprintf(json, sizeof(json),
-             "{\"cmd\": \"set_light\", \"id\": %d, \"state\": \"on\"}",
-             numberLight);
-    if (tcpSend(target_fd, json, strlen(json), &l_addr, &target_client, MSG))
+             "{\"cmd\": \"set_light\", \"id\": %d, \"state\": \"%s\"}",
+             numberLight, (is_on == 1) ? "on" : "off");
+    char json_encr[MAX_PACKET_PAYLOAD_SIZE];
+    if (Encrypt(json, strlen(json), json_encr, sizeof(json_encr)))
+    {
+        logg(logfile, "cannot encr msg\n");
+        return -1;
+    }
+    if (tcpSend(target_fd, json_encr, strlen(json_encr), &l_addr,
+                &target_client, MSG))
     {
         return -1;
     }
-    if (tcpRecv(target_fd, json, sizeof(json), &l_addr, &target_client))
+    int buf_len;
+    if (tcpRecv(target_fd, json_encr, sizeof(json_encr), &l_addr,
+                &target_client, &buf_len))
+        return -1;
+    if (Decrypt(json_encr, buf_len, json, sizeof(json)))
     {
+        logg(logfile, "cannot decrypt msg\n");
         return -1;
     }
-
-    if (recvManager(json, target_client, TCP) == -1)
-    {
-        return -1;
-    }
+    if (recvManager(json, target_client, TCP) == -1) return -1;
     return 0;
 }
 
@@ -193,7 +214,7 @@ void *HandlerUDP(void *args)
 {
     (void)args;
 
-    char packet[1024];
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
     struct sockaddr_in client;
     socklen_t clientLen = sizeof(client);
     struct pollfd fds[1];
@@ -220,12 +241,11 @@ void *HandlerUDP(void *args)
             client.sin_port = udph->source;
             int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
             char json[MAX_JSON_SIZE + 1];
-            if (payload_len > MAX_JSON_SIZE)
+            if (Decrypt(payload, payload_len, json, sizeof(json)))
             {
-                continue; /*very big data in packet*/
+                logg(logfile, "Cannot decrypt msg\n");
+                continue;
             }
-            memcpy(json, payload, payload_len);
-            json[payload_len] = '\0';
             recvManager(json, client, UDP);
         }
     }
@@ -347,7 +367,9 @@ int main()
                 int id = readFromCons();
                 write(1, "choose num light: ", 19);
                 int num = readFromCons();
-                getLightId(id, num);
+                write(1, "on - 1, off - 0: ", 18);
+                int is_on = readFromCons();
+                getLightId(id, num, is_on);
                 break;
             case 4:
                 shutdown_flag = 1;
@@ -365,11 +387,19 @@ int main()
 /*отправка клиенту сообщение IM S*/
 int sendDeclare(struct sockaddr_in client)
 {
-    int packet_size = IM_S_SIZE + UDP_HDR_LEN;
-    char packet[IM_S_SIZE + UDP_HDR_LEN];
+    char im_s_msg[] = "{\"ans\": \"Im S\"}";
+    size_t im_s_msg_size = strlen(im_s_msg);
+    char im_s_msg_enc[50];
+    if (Encrypt(im_s_msg, im_s_msg_size, im_s_msg_enc, sizeof(im_s_msg_enc)))
+    {
+        logg(logfile, "cannot encrypt Im S msg\n");
+        return -1;
+    }
+    int packet_size = strlen(im_s_msg_enc) + UDP_HDR_LEN;
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
     setDefaultUdp((struct udphdr *)packet, packet_size, ntohs(client.sin_port));
     char *ans = packet + sizeof(struct udphdr);
-    memcpy(ans, IM_S, IM_S_SIZE);
+    memcpy(ans, im_s_msg_enc, strlen(im_s_msg_enc));
     if (sendto(udp_socket, &packet, packet_size, 0, (struct sockaddr *)&client,
                sizeof(client)) == -1)
     {
@@ -581,10 +611,8 @@ int getTemp(struct sockaddr_in client, char *temp)
 int getLight(struct sockaddr_in client, char *light)
 {
     int32_t light_mask;
-    if ((light_mask = atoi(light)) == 0)
-    {
-        return -1;
-    }
+    light_mask = atoi(light);
+
     lock_tcp_devices();
     /*поиск устройства*/
     for (int i = 0; i != MAX_DEVICE; i++)

@@ -29,6 +29,7 @@ struct packet_data
 {
     char *buf;
     size_t size;
+    size_t len;
 };
 
 struct packet_info_snd
