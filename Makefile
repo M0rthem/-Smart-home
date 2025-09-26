@@ -20,13 +20,13 @@ OBJ_JPARCE = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_JPARCE))
 SRCS_ENCRYPT = $(wildcard $(SRC)/encrypt*.c)   
 OBJ_ENCRYPT = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_ENCRYPT))
 
-SRCS_TEMP_SENSOR = $(wildcard $(SRC)/temperature_sensor.c $(SRC)/broadcast.c)
+SRCS_TEMP_SENSOR = $(wildcard $(SRC)/temperature_sensor*.c $(SRC)/broadcast.c)
 OBJ_TEMP_SENSOR = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_TEMP_SENSOR))
 
 SRCS_TCP = $(wildcard $(SRC)/packet.c $(SRC)/tcp*.c)
 OBJ_TCP = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_TCP))
 
-SRCS_LIGHT_CONTROLLER = $(wildcard $(SRC)/light_controller.c $(SRC)/broadcast.c)
+SRCS_LIGHT_CONTROLLER = $(wildcard $(SRC)/light_controller*.c $(SRC)/broadcast.c)
 OBJ_LIGHT_CONTROLLER = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_LIGHT_CONTROLLER))
 
 JPARCE_LIB = $(LIB)/libjparce.a

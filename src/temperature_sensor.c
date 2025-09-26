@@ -141,14 +141,19 @@ ssize_t send_udp_packet(const char *data, size_t data_len,
 void send_connect()  // Функция для подключения
 {
     char json_buf[BUFFER_SIZE];
-    build_json(json_buf, "C", 0.0);
     char buf_enc[BUFFER_SIZE];
-    if (Encrypt(json_buf, strlen(json_buf), buf_enc, sizeof(buf_enc)))
+    build_json(json_buf, "C", 0.0);
+    char *send_msg = json_buf;
+    if (is_enc)
     {
-        log_message("cannot enc msg", 15);
-        return;
+        if (Encrypt(json_buf, strlen(json_buf), buf_enc, sizeof(buf_enc)))
+        {
+            log_message("cannot enc msg", 15);
+            return;
+        }
+        send_msg = buf_enc;
     }
-    ssize_t sent = send_udp_packet(buf_enc, strlen(buf_enc), &server_addr);
+    ssize_t sent = send_udp_packet(send_msg, strlen(send_msg), &server_addr);
     if (sent >= 0)
     {
         log_message(json_buf, strlen(json_buf));
@@ -176,18 +181,23 @@ void send_disconnect()  // Функция для отключения
 int find_server()
 {
     char who_server[] = "{\"ask\": \"WHO S\"}";
-    int retries = 0;
-
     char encrypted_who_server[25];
-    if (Encrypt(who_server, strlen(who_server) + 1, encrypted_who_server,
-                sizeof(encrypted_who_server)))
+    int retries = 0;
+    char *msg_for_send = who_server;
+    if (is_enc)
     {
-        log_message("Cannot encrypt msg", 18);
+        if (Encrypt(who_server, strlen(who_server) + 1, encrypted_who_server,
+                    sizeof(encrypted_who_server)))
+        {
+            log_message("Cannot encrypt msg", 18);
+            return -1;
+        }
+        msg_for_send = encrypted_who_server;
     }
+    int len_msg = strlen(msg_for_send);
     while (retries < 5 && !shutdown_flag)
     {
-        ssize_t sent = send_udp_packet(encrypted_who_server,
-                                       strlen(encrypted_who_server), &bc_addr);
+        ssize_t sent = send_udp_packet(msg_for_send, len_msg, &bc_addr);
         if (sent < 0)
         {
             log_message("Broadcast send failed", 19);
@@ -227,13 +237,19 @@ int find_server()
             if (payload_len > 0 && htons(udph->source) == SERVER_PORT)
             {
                 payload[payload_len] = '\0';
-                char get_msg[BUFFER_SIZE];
-                if (Decrypt(payload, payload_len, get_msg, sizeof(get_msg)))
+                char payload_decrypt[BUFFER_SIZE];
+                char *rec_data = payload;
+                if (is_enc)
                 {
-                    log_message("Cannot dcrypt msg", 18);
-                    continue;
+                    if (Decrypt(payload, payload_len, payload_decrypt,
+                                BUFFER_SIZE))
+                    {
+                        log_message("Cannot dcrypt msg", 18);
+                        continue;
+                    }
+                    rec_data = payload_decrypt;
                 }
-                if (strstr(get_msg, "{\"ans\": \"Im S\"}") != NULL)
+                if (strstr(rec_data, "{\"ans\": \"Im S\"}") != NULL)
                 {
                     server_addr = from_addr;
                     server_addr.sin_port = htons(SERVER_PORT);
@@ -259,10 +275,23 @@ int main(int argc, char *argv[])
 {
     if (argc > 1)
     {
-        strncpy(device_name, argv[1], 31);
-        device_name[31] = '\0';
+        int opt;
+        while ((opt = getopt(argc, argv, "n:e")) != -1)
+        {
+            switch (opt)
+            {
+                case 'n':
+                    strncpy(device_name, optarg, strlen(optarg) + 1);
+                    break;
+                case 'e':
+                    is_enc = 1;
+                    break;
+                case '?':
+                    log_message("неизвестная опция", 34);
+                    break;
+            }
+        }
     }
-
     srand(time(NULL));
     log_fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (log_fd < 0) return 1;
@@ -329,15 +358,21 @@ int main(int argc, char *argv[])
 
         // Формирование и отправка пакета
         char json_buf[BUFFER_SIZE];
+        char buff_enc[BUFFER_SIZE];
         build_json(json_buf, "send", temp);
         log_message(json_buf, strlen(json_buf));
-        char buff_enc[BUFFER_SIZE];
-        if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+        char *send_msg = json_buf;
+        if (is_enc)
         {
-            log_message("cannot enrypt msg", 18);
+            if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+            {
+                log_message("cannot enrypt msg", 18);
+                continue;
+            }
+            send_msg = buff_enc;
         }
         ssize_t sent =
-            send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
+            send_udp_packet(send_msg, strlen(send_msg), &server_addr);
         if (sent < 0)
         {
             log_message("Send failed, retrying", 18);

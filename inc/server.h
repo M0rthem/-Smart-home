@@ -27,4 +27,6 @@ int getTemp(struct sockaddr_in client, char *temp);
 int recvManager(char *json, struct sockaddr_in client, proto_type proto);
 void logg(const char *path, char *str);
 
+extern int is_enc;
+
 #endif

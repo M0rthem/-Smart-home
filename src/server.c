@@ -1,9 +1,8 @@
-#include "packet.h"
 #define _GNU_SOURCE
 
-#include <arpa/inet.h>
-
 #include "server.h"
+
+#include <arpa/inet.h>
 // #include <bits/pthreadtypes.h>
 #include <ctype.h>
 #include <fcntl.h>
@@ -240,11 +239,18 @@ void *HandlerUDP(void *args)
         {
             client.sin_port = udph->source;
             int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
-            char json[MAX_JSON_SIZE + 1];
-            if (Decrypt(payload, payload_len, json, sizeof(json)))
+            payload[payload_len] = '\0';
+            char payloadDecr[MAX_PACKET_PAYLOAD_SIZE];
+            char *json = payload;
+            if (is_enc)
             {
-                logg(logfile, "Cannot decrypt msg\n");
-                continue;
+                if (Decrypt(payload, payload_len, payloadDecr,
+                            MAX_PACKET_PAYLOAD_SIZE))
+                {
+                    logg(logfile, "Cannot decrypt msg\n");
+                    continue;
+                }
+                json = payloadDecr;
             }
             recvManager(json, client, UDP);
         }
@@ -322,8 +328,24 @@ void printUDPdevices()
     unlock_udp_devices();
 }
 
-int main()
+int main(int argc, char *argv[])
 {
+    if (argc > 0)
+    {
+        int opt;
+        while ((opt = getopt(argc, argv, "e")) != -1)
+        {
+            switch (opt)
+            {
+                case 'e':
+                    is_enc = 1;
+                    break;
+                case '?':
+                    logg(logfile, "inncorect arguments\n");
+                    return -1;
+            }
+        }
+    }
     udp_socket = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
     tcp_socket_sender = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
     if (udp_socket == -1 || tcp_socket_sender == -1)
@@ -388,18 +410,24 @@ int main()
 int sendDeclare(struct sockaddr_in client)
 {
     char im_s_msg[] = "{\"ans\": \"Im S\"}";
-    size_t im_s_msg_size = strlen(im_s_msg);
     char im_s_msg_enc[50];
-    if (Encrypt(im_s_msg, im_s_msg_size, im_s_msg_enc, sizeof(im_s_msg_enc)))
+    char *send_msg = im_s_msg;
+    if (is_enc)
     {
-        logg(logfile, "cannot encrypt Im S msg\n");
-        return -1;
+        if (Encrypt(im_s_msg, sizeof(im_s_msg), im_s_msg_enc,
+                    sizeof(im_s_msg_enc)))
+        {
+            logg(logfile, "cannot encrypt Im S msg\n");
+            return -1;
+        }
+        send_msg = im_s_msg_enc;
     }
-    int packet_size = strlen(im_s_msg_enc) + UDP_HDR_LEN;
+    size_t size_msg = strlen(send_msg);
+    int packet_size = size_msg + UDP_HDR_LEN;
     char packet[MAX_PACKET_PAYLOAD_SIZE];
     setDefaultUdp((struct udphdr *)packet, packet_size, ntohs(client.sin_port));
     char *ans = packet + sizeof(struct udphdr);
-    memcpy(ans, im_s_msg_enc, strlen(im_s_msg_enc));
+    memcpy(ans, send_msg, strlen(send_msg));
     if (sendto(udp_socket, &packet, packet_size, 0, (struct sockaddr *)&client,
                sizeof(client)) == -1)
     {
