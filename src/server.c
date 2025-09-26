@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <tcp.h>
+#include <time.h>  // Для sleep в потоке статистики
 #include <unistd.h>
 
 #include "config.h"
@@ -437,6 +438,46 @@ void *getterPackets(void *arg)
     return 0;
 }
 
+// Новый поток для записи статистики каждые 5 секунд
+void *stats_writer_thread(void *arg)
+{
+    (void)arg;
+    while (!shutdown_flag)
+    {
+        lock_udp_devices();
+        lock_tcp_devices();
+
+        FILE *f = fopen("statistic.info", "w");
+        if (f)
+        {
+            for (int i = 0; i != MAX_DEVICE; i++)
+            {
+                if (devices_udp[i].is_connected)
+                {
+                    fprintf(f, "TS %s %.1f\n", devices_udp[i].dev_name,
+                            devices_udp[i].temperature);
+                }
+                if (devices_tcp[i].is_connected)
+                {
+                    fprintf(f, "LC %s %d\n", devices_tcp[i].dev_name,
+                            devices_tcp[i].light_mask);
+                }
+            }
+            fclose(f);
+        }
+        else
+        {
+            logg(logfile, "Cannot open statistic.info for writing\n");
+        }
+
+        unlock_tcp_devices();
+        unlock_udp_devices();
+
+        sleep(5);  // Задержка 5 секунд
+    }
+    return NULL;
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 0)
@@ -466,9 +507,11 @@ int main(int argc, char *argv[])
     int flags = fcntl(tcp_socket_sender, F_GETFL);
     if (fcntl(tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1) return -1;
     signal(SIGINT, sigHandle);
-    pthread_t tid_accepter_TCP, tid_handler_udp;
+    pthread_t tid_accepter_TCP, tid_handler_udp, stats_tid;
     pthread_create(&tid_accepter_TCP, NULL, accepterTCP, NULL);
     pthread_create(&tid_handler_udp, NULL, getterPackets, NULL);
+    pthread_create(&stats_tid, NULL, stats_writer_thread,
+                   NULL);  // Новый поток для статистики
 
     while (!shutdown_flag)
     {
@@ -511,6 +554,7 @@ int main(int argc, char *argv[])
     pthread_cancel(tid_accepter_TCP);
     pthread_join(tid_accepter_TCP, NULL);
     pthread_join(tid_handler_udp, NULL);
+    pthread_join(stats_tid, NULL);  // Ждем завершения потока статистики
     close(udp_socket);
     return 0;
 }
