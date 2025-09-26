@@ -174,10 +174,11 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
                 return PACKET_ECALL;
         }
         if (wtime() >= end_time) return PACKET_EAGAIN;
-        recv_buf[msg_len] = '\0';
         if (checkIph(iph, res->src, res->l_addr) == -1) continue;
         if (checkTcph(tcph, res->src, res->l_addr) == -1) continue;
-        data_len = strlen(data);
+        int ip_header_len = iph->ihl * 4;
+        int tcp_header_len = tcph->th_off * 4;
+        data_len = msg_len - ip_header_len - tcp_header_len;
         if (csum((uint16_t *)tcph, TCP_HLEN + data_len) != 0)
             return PACKET_EAGAIN;
         if (csum((uint16_t *)iph, TCP_HLEN + IP_HLEN + data_len) != 0)
@@ -188,6 +189,7 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
     {
         data_len = res->data.size > data_len ? data_len : res->data.size;
         strncpy(res->data.buf, data, data_len);
+        res->data.len = data_len;
     }
     res->flags = tcph->th_flags;
     res->seq = ntohl(tcph->th_seq);

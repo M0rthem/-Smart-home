@@ -12,6 +12,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "encrypt.h"
+
 #define DATA_SIZE 436
 #define TOKEN_JSON_SIZE 32
 #define BUF_SIZE 16
@@ -53,9 +55,8 @@ static int buildJson(char *dest, const char *cmd, const char *dev,
     }
     if (state != NULL)
     {
-        strcat(dest, ", \"status\": \"ok\", \"new_state\": \"");
+        strcat(dest, ", \"status\": \"ok\", \"new_state\": ");
         strcat(dest, state);
-        strcat(dest, "\"");
     }
     strcat(dest, "}");
     return 0;
@@ -70,7 +71,10 @@ static void sigintHandler(int sig __attribute__((unused)))
     if (flag_init)
     {
         buildJson(data, "CC", NULL, NULL);
-        tcpSend(sock_fd, data, strlen(data) + 1, &local_addr, &server_addr, EXIT);
+        char encr_data[DATA_SIZE];
+        Encrypt(data, strlen(data), encr_data, DATA_SIZE);
+        tcpSend(sock_fd, encr_data, strlen(encr_data), &local_addr,
+                &server_addr, EXIT);
     }
     exit(EXIT_SUCCESS);
 }
@@ -81,21 +85,20 @@ static int setStateLight(long id, state_light_t state, uint32_t *result)
 
     switch (state)
     {
-    case LIGHT_ACCIDENT:
-        light = 0;
-        break;
-    case LIGHT_ON:
-    case LIGHT_OFF:
-        if (id < 0 || id > 31)
+        case LIGHT_ACCIDENT:
+            light = 0;
             break;
-        switch (state)
-        {
         case LIGHT_ON:
-            light |= (1 << id);
-            break;
-        default:
-            light &= ~(1 << id);
-        }
+        case LIGHT_OFF:
+            if (id < 0 || id > 31) break;
+            switch (state)
+            {
+                case LIGHT_ON:
+                    light |= (1 << id);
+                    break;
+                default:
+                    light &= ~(1 << id);
+            }
     }
     *result = light;
     return 0;
@@ -106,32 +109,31 @@ static int createRawSocket()
     int sfd;
     int one = 1;
 
-    if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_TCP)) == -1)
-        return -1;
+    if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_TCP)) == -1) return -1;
     if (setsockopt(sfd, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)) == -1)
         return -1;
     int flags = fcntl(sfd, F_GETFL);
-    if (fcntl(sfd, F_SETFL, flags | O_NONBLOCK) == -1)
-        return -1;
+    if (fcntl(sfd, F_SETFL, flags | O_NONBLOCK) == -1) return -1;
     return sfd;
 }
 
-static int fillSockaddrIn(struct sockaddr_in *sin, const char *addr, uint16_t port)
+static int fillSockaddrIn(struct sockaddr_in *sin, const char *addr,
+                          uint16_t port)
 {
-    if (sin == NULL || addr == NULL)
-        return -1;
+    if (sin == NULL || addr == NULL) return -1;
 
     memset(sin, 0, sizeof(struct sockaddr_in));
     sin->sin_port = htons(port);
 
-    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0)
-        return -1;
+    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0) return -1;
 
     sin->sin_family = AF_INET;
     return 0;
 }
 
-static int handlerLightController(int sfd, char *data, struct sockaddr_in *l_addr, struct sockaddr_in *sv)
+static int handlerLightController(int sfd, char *data,
+                                  struct sockaddr_in *l_addr,
+                                  struct sockaddr_in *sv)
 {
     char value[TOKEN_JSON_SIZE];
     char number[BUF_SIZE];
@@ -140,25 +142,31 @@ static int handlerLightController(int sfd, char *data, struct sockaddr_in *l_add
 
     while (1)
     {
-        while ((retval = tcpRecv(sfd, data, DATA_SIZE, l_addr, sv)) < 0)
+        int len_buf = 0;
+        while ((retval = tcpRecv(sfd, data, DATA_SIZE, l_addr, sv, &len_buf)) <
+               0)
         {
             if (retval == TCP_EAGAIN)
                 continue;
             else
                 handle_error("Light controller: tcpRecv.\n");
         }
-        if (jGetVal(data, "cmd", value) == -1)
-            handle_error("Light controller: jGetVal error (handlerLightController).\n");
+        char json[DATA_SIZE];
+        if (Decrypt(data, len_buf, json, sizeof json))
+            handle_error("Light controller: cannat decrypt masg");
+        if (jGetVal(json, "cmd", value) == -1)
+            handle_error(
+                "Light controller: jGetVal error (handlerLightController).\n");
 
         print_message("get data from server: ");
-        print_message(data);
+        print_message(json);
         print_message("\n");
 
         if (strcmp(value, "accident") == 0)
         {
             setStateLight(0, LIGHT_ACCIDENT, &state_light);
             sprintf(number, "%u", state_light);
-            buildJson(data, "send", NULL, number);
+            buildJson(json, "send", NULL, number);
         }
         else if (strcmp(value, "CC") == 0)
         {
@@ -169,30 +177,35 @@ static int handlerLightController(int sfd, char *data, struct sockaddr_in *l_add
             long id;
             state_light_t state;
 
-            jGetVal(data, "id", value);
+            jGetVal(json, "id", value);
             id = strtol(value, NULL, 10);
-            jGetVal(data, "state", value);
+            jGetVal(json, "state", value);
             if (strcmp(value, "on") == 0)
                 state = LIGHT_ON;
             else
                 state = LIGHT_OFF;
             setStateLight(id, state, &state_light);
             sprintf(number, "%u", state_light);
-            buildJson(data, "send", NULL, number);
+            buildJson(json, "send", NULL, number);
         }
         else
         {
-            buildJson(data, "CC", NULL, NULL);
-            tcpSend(sfd, data, strlen(data) + 1, l_addr, sv, EXIT);
+            buildJson(json, "CC", NULL, NULL);
+            char encr_data[DATA_SIZE];
+            if (Encrypt(json, strlen(json), encr_data, DATA_SIZE))
+                handle_error("cannot encr msg");
+            tcpSend(sfd, encr_data, strlen(encr_data), l_addr, sv, EXIT);
             handle_error("Light controller: recv unknown command.\n");
         }
 
-        if (parse(data) == -1)
+        if (parse(json) == -1)
             handle_error("Light controller: error parse json for send data.\n");
         print_message("send: ");
-        print_message(data);
+        print_message(json);
         print_message("\n");
-        if (tcpSend(sfd, data, strlen(data) + 1, l_addr, sv, MSG) < 0)
+        if (Encrypt(json, strlen(json), data, DATA_SIZE))
+            handle_error("Cannot encrypt msg\n");
+        if (tcpSend(sfd, data, strlen(data), l_addr, sv, MSG) < 0)
             handle_error("Light controller: send command to the server.\n");
     }
     print_message("The server closed the connection.\n");
@@ -219,7 +232,8 @@ static int runLightController(char *argv[])
         handle_error("Light controller: error fill sockaddr_in for server.\n");
     srand(time(NULL));
     if (fillSockaddrIn(&l_addr, argv[1], 45000 + rand() % 10000) == -1)
-        handle_error("Light controller: error fill sockaddr_in for local addr.\n");
+        handle_error(
+            "Light controller: error fill sockaddr_in for local addr.\n");
 
     print_message("Connect to server...\n");
     if (tcpConnect(sfd, &l_addr, &sv) < 0)
@@ -234,24 +248,27 @@ static int runLightController(char *argv[])
     if (parse(data) == -1)
         handle_error("Light controller: error parse json for connect.\n");
 
-    if (tcpSend(sfd, data, strlen(data), &l_addr, &sv, MSG) < 0)
-        handle_error("Light controller: error send connect json to the server.\n");
+    char data_encr[DATA_SIZE];
+    if (Encrypt(data, strlen(data), data_encr, sizeof(data_encr)))
+        handle_error("Light controller: error encrypt msg.\n");
+    if (tcpSend(sfd, data_encr, strlen(data_encr), &l_addr, &sv, MSG) < 0)
+        handle_error(
+            "Light controller: error send connect json to the server.\n");
     print_message("Connect to server success!\n");
 
-    if (handlerLightController(sfd, data, &l_addr, &sv) == -1)
-        return -1;
+    if (handlerLightController(sfd, data, &l_addr, &sv) == -1) return -1;
     return 0;
 }
 
 int main(int argc, char *argv[])
 {
     if (argc != 3)
-        handle_error("Incorrect arguments.\nUsage: ./<file_exe> <ip> <dev_name>\n");
+        handle_error(
+            "Incorrect arguments.\nUsage: ./<file_exe> <ip> <dev_name>\n");
     print_message("Light controller: run.\n");
 
     signal(SIGINT, sigintHandler);
 
-    if (runLightController(argv) == -1)
-        exit(EXIT_FAILURE);
+    if (runLightController(argv) == -1) exit(EXIT_FAILURE);
     exit(EXIT_SUCCESS);
 }

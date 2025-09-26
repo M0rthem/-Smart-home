@@ -19,7 +19,9 @@ enum return_flags_err
 
 int tcpConnect(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *dest);
 int tcpAccept(int sfd, struct sockaddr_in *l_addr, struct sockaddr_in *result);
-int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct sockaddr_in *dest, msg_type_t t);
-int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr, struct sockaddr_in *src);
+int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
+            struct sockaddr_in *dest, msg_type_t t);
+int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
+            struct sockaddr_in *src, int *size_buff);
 
 #endif

@@ -219,7 +219,7 @@ int tcpSend(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
 }
 
 int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
-            struct sockaddr_in *src)
+            struct sockaddr_in *src, int *size_buf)
 {
     if (buf == NULL || l_addr == NULL || src == NULL) return TCP_EARG;
 
@@ -268,8 +268,8 @@ int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
     pinfo_s.dest = src;
     pinfo_s.th_info = &tcp_hinfo;
     pinfo_s.iph_info = &ip_hinfo;
-
     if ((len_send = sendPacket(sfd, &pinfo_s)) < 0)
         if (len_send != PACKET_EAGAIN) return TCP_ECALL;
+    if (size_buf != NULL) *size_buf = pinfo_r.data.len;
     return 0;
 }

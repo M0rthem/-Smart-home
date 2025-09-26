@@ -1,8 +1,9 @@
+#include "packet.h"
 #define _GNU_SOURCE
 
-#include "server.h"
-
 #include <arpa/inet.h>
+
+#include "server.h"
 // #include <bits/pthreadtypes.h>
 #include <ctype.h>
 #include <fcntl.h>
@@ -108,11 +109,20 @@ void *accepterTCP(void *arg)
         {
             continue;
         }
-        char json[MAX_JSON_SIZE + 1];
-        if (tcpRecv(tcp_socket_accepter, json, sizeof(json), &laddr, &cli))
+        char buff[MAX_PACKET_PAYLOAD_SIZE];
+        int size_buff;
+        if (tcpRecv(tcp_socket_accepter, buff, sizeof(buff), &laddr, &cli,
+                    &size_buff))
         {
             continue;
         }
+        char json[MAX_JSON_SIZE];
+
+        if (Decrypt(buff, size_buff, json, sizeof(json)))
+        {
+            logg(logfile, "cannot decrypt masg\n");
+        }
+
         char buff_type[15];
         device_type type;
         if (jGetVal(json, "type", buff_type))
@@ -142,7 +152,7 @@ void *accepterTCP(void *arg)
     return NULL;
 }
 
-int getLightId(int id, int numberLight)
+int getLightId(int id, int numberLight, int is_on)
 {
     lock_tcp_devices();
     int id_dev = 0;
@@ -174,21 +184,29 @@ int getLightId(int id, int numberLight)
 
     char json[MAX_JSON_SIZE + 1];
     snprintf(json, sizeof(json),
-             "{\"cmd\": \"set_light\", \"id\": %d, \"state\": \"on\"}",
-             numberLight);
-    if (tcpSend(target_fd, json, strlen(json), &l_addr, &target_client, MSG))
+             "{\"cmd\": \"set_light\", \"id\": %d, \"state\": \"%s\"}",
+             numberLight, (is_on == 1) ? "on" : "off");
+    char json_encr[MAX_PACKET_PAYLOAD_SIZE];
+    if (Encrypt(json, strlen(json), json_encr, sizeof(json_encr)))
+    {
+        logg(logfile, "cannot encr msg\n");
+        return -1;
+    }
+    if (tcpSend(target_fd, json_encr, strlen(json_encr), &l_addr,
+                &target_client, MSG))
     {
         return -1;
     }
-    if (tcpRecv(target_fd, json, sizeof(json), &l_addr, &target_client))
+    int buf_len;
+    if (tcpRecv(target_fd, json_encr, sizeof(json_encr), &l_addr,
+                &target_client, &buf_len))
+        return -1;
+    if (Decrypt(json_encr, buf_len, json, sizeof(json)))
     {
+        logg(logfile, "cannot decrypt msg\n");
         return -1;
     }
-
-    if (recvManager(json, target_client, TCP) == -1)
-    {
-        return -1;
-    }
+    if (recvManager(json, target_client, TCP) == -1) return -1;
     return 0;
 }
 
@@ -349,7 +367,9 @@ int main()
                 int id = readFromCons();
                 write(1, "choose num light: ", 19);
                 int num = readFromCons();
-                getLightId(id, num);
+                write(1, "on - 1, off - 0: ", 18);
+                int is_on = readFromCons();
+                getLightId(id, num, is_on);
                 break;
             case 4:
                 shutdown_flag = 1;
@@ -591,10 +611,8 @@ int getTemp(struct sockaddr_in client, char *temp)
 int getLight(struct sockaddr_in client, char *light)
 {
     int32_t light_mask;
-    if ((light_mask = atoi(light)) == 0)
-    {
-        return -1;
-    }
+    light_mask = atoi(light);
+
     lock_tcp_devices();
     /*поиск устройства*/
     for (int i = 0; i != MAX_DEVICE; i++)

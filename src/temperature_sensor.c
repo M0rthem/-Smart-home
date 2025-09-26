@@ -336,7 +336,6 @@ int main(int argc, char *argv[])
         {
             log_message("cannot enrypt msg", 18);
         }
-        printf("%s\n", buff_enc);
         ssize_t sent =
             send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
         if (sent < 0)

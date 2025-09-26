@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include "encrypt.h"
 #include "temperature_sensor.h"
 
 #define BROADCAST_ADDR "255.255.255.255"
@@ -78,9 +79,14 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
     if (fillSockaddrIn(&brd, BROADCAST_ADDR, SERVER_PORT) == -1)
         handle_error("recv data server: fill sockaddr in broadcast", -1);
 
+    char msg_send_cl[] = "{\"ask\": \"WHO S\"}";
+    char msg_send_cl_enc[50];
+    Encrypt(msg_send_cl, strlen(msg_send_cl), msg_send_cl_enc,
+            sizeof(msg_send_cl_enc));
+
     while (1)
     {
-        if (sendto(sfd, MSG_SEND_CL, strlen(MSG_SEND_CL) + 1, 0,
+        if (sendto(sfd, msg_send_cl_enc, strlen(msg_send_cl_enc), 0,
                    (struct sockaddr *)&brd, sizeof(brd)) == -1)
             handle_error("recv_data_server: sendto", -1);
         sv_len = sizeof(struct sockaddr_in);
@@ -89,8 +95,12 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
             count_send++;
         else
         {
-            buf[msg_len] = '\0';
-            if (strcmp(buf, MSG_SEND_SV) != 0) continue;
+            char msg_send[50];
+            if (Decrypt(buf, msg_len, msg_send, sizeof(msg_send)))
+            {
+                continue;
+            }
+            if (strcmp(msg_send, MSG_SEND_SV) != 0) continue;
             if (inet_ntop(AF_INET, &sv.sin_addr, sv_addr, 16) == NULL)
                 handle_error("recv_data_server: inet ntop", -1);
             *sv_port = ntohs(sv.sin_port);

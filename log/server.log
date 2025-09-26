@@ -1,0 +1,59 @@
+send IM_S
+cannot decrypt masg
+send IM_S
+cannot decrypt masg
+send IM_S
+cannot decrypt masg
+send IM_S
+connect device Huw (LC)
+send IM_S
+connect device Huw (LC)
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 16
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+send IM_S
+connect device Huw (LC)
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 4
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 1
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+get light mask from Huw: 0
+send IM_S
+connect device T2 (LC)
+get light mask from Huw: 128
+get light mask from T2: 4096
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
+send IM_S
+connect device Huw (LC)
+get light mask from Huw: 32
