@@ -27,6 +27,7 @@
 #include "devices.h"
 #include "encrypt.h"
 #include "jparce.h"
+#include "packet.h"
 #include "tcp.h"
 #include "temperature_sensor.h"
 
@@ -82,7 +83,8 @@ void *accepterTCP(void *arg)
 {
     (void)arg;
     int tcp_socket_accepter = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
-    if (tcp_socket_accepter == -1)
+    int tcp_socket_deconnecter = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
+    if (tcp_socket_accepter == -1 || tcp_socket_deconnecter == -1)
     {
         exit(EXIT_FAILURE);
     }
@@ -103,6 +105,9 @@ void *accepterTCP(void *arg)
         if (poll(fd, 1, 20) < 1)
         {
             continue;
+        }
+        for (int i = 0; i != 2; i++)
+        {
         }
         if (tcpAccept(tcp_socket_accepter, &laddr, &cli))
         {
@@ -205,57 +210,8 @@ int getLightId(int id, int numberLight, int is_on)
         logg(logfile, "cannot decrypt msg\n");
         return -1;
     }
-    if (recvManager(json, target_client, TCP) == -1) return -1;
+    if (jsonManager(json, target_client, TCP) == -1) return -1;
     return 0;
-}
-
-void *HandlerUDP(void *args)
-{
-    (void)args;
-
-    char packet[MAX_PACKET_PAYLOAD_SIZE];
-    struct sockaddr_in client;
-    socklen_t clientLen = sizeof(client);
-    struct pollfd fds[1];
-    fds[0].fd = udp_socket;
-    fds[0].events = POLLIN;
-
-    while (!shutdown_flag)
-    {
-        if (poll(fds, 1, 100) < 1)
-        {
-            continue;
-        }
-        if (recvfrom(udp_socket, packet, sizeof(packet), 0,
-                     (struct sockaddr *)&client, &clientLen) == -1)
-        {
-            pthread_exit((void *)-1);
-        }
-        struct udphdr *udph;
-        struct iphdr *iph;
-        char *payload;
-        getPacketElements(packet, &iph, &udph, &payload);
-        if (ntohs(udph->dest) == SERVER_PORT)
-        {
-            client.sin_port = udph->source;
-            int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
-            payload[payload_len] = '\0';
-            char payloadDecr[MAX_PACKET_PAYLOAD_SIZE];
-            char *json = payload;
-            if (is_enc)
-            {
-                if (Decrypt(payload, payload_len, payloadDecr,
-                            MAX_PACKET_PAYLOAD_SIZE))
-                {
-                    logg(logfile, "Cannot decrypt msg\n");
-                    continue;
-                }
-                json = payloadDecr;
-            }
-            recvManager(json, client, UDP);
-        }
-    }
-    pthread_exit((void *)0);
 }
 
 int readFromCons()
@@ -328,6 +284,159 @@ void printUDPdevices()
     unlock_udp_devices();
 }
 
+int getUdpPacket()
+{
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
+    struct sockaddr_in client;
+    socklen_t client_len = sizeof(client);
+    if (recvfrom(udp_socket, packet, sizeof(packet), 0,
+                 (struct sockaddr *)&client, &client_len) == -1)
+    {
+        shutdown_flag = 1;
+        return -1;
+    }
+    struct udphdr *udph;
+    struct iphdr *iph;
+    char *payload;
+    getPacketElements(packet, &iph, &udph, &payload);
+    if (ntohs(udph->dest) != SERVER_PORT) return 1;
+    client.sin_port = udph->source;
+    client.sin_port = udph->source;
+    int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
+    payload[payload_len] = '\0';
+    char payloadDecr[MAX_PACKET_PAYLOAD_SIZE];
+    char *json = payload;
+    if (is_enc)
+    {
+        if (Decrypt(payload, payload_len, payloadDecr, MAX_PACKET_PAYLOAD_SIZE))
+        {
+            logg(logfile, "Cannot decrypt msg\n");
+            return -1;
+        }
+        json = payloadDecr;
+    }
+    jsonManager(json, client, UDP);
+    return 0;
+}
+
+int getTcpPacketDisconeccted(int tcp_socket_disconnecter)
+{
+    struct sockaddr_in l_addr;
+    l_addr.sin_addr.s_addr = inet_addr(SERVER_IP);
+    l_addr.sin_port = htons(SERVER_PORT);
+    l_addr.sin_family = AF_INET;
+
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
+    struct sockaddr_in client;
+    socklen_t client_len = sizeof(client);
+    if (recvfrom(tcp_socket_disconnecter, packet, sizeof(packet), 0, &client,
+                 &client_len) == -1)
+    {
+        shutdown_flag = 1;
+        return -1;
+    }
+    struct iphdr *iph = (struct iphdr *)packet;
+    struct tcphdr *tcph = (struct tcphdr *)(packet + iph->ihl * 4);
+    char *payload = (char *)(packet + iph->ihl * 4 + tcph->doff * 4);
+    int payload_len = ntohs(iph->tot_len) - (iph->ihl * 4 + tcph->doff * 4);
+    client.sin_addr.s_addr = iph->saddr;
+    client.sin_port = tcph->source;
+    if (ntohs(tcph->dest) != SERVER_PORT && tcph->th_flags & TH_FIN) return 1;
+    if (payload_len <= 0) return 1;
+    payload[payload_len] = '\0';
+    char payload_decr[MAX_PACKET_PAYLOAD_SIZE];
+    char *json = payload;
+    if (is_enc)
+    {
+        if (Decrypt(payload, payload_len, payload_decr,
+                    MAX_PACKET_PAYLOAD_SIZE))
+        {
+            logg(logfile, "Cannot decrypt msg\n");
+            return -1;
+        }
+        json = payload_decr;
+    }
+    if (parse(json)) return -1;
+    char buffer[256];
+    if (jGetVal(json, "cmd", buffer)) return -1;
+    if (strcmp(buffer, "CC") != 0) return -1;
+    if (jGetVal(json, "type", buffer)) return -1;
+    if (strcmp(buffer, "LC") != 0) return -1;
+    if (disconnectionDevice(client, TCP)) return -1;
+    int tot_len = TCP_HLEN + IP_HLEN;
+
+    struct packet_info_snd pinfo_s;
+    struct tcp_header_info tcp_hinfo;
+    struct ip_header_info ip_hinfo;
+    tcp_hinfo.flags = TCP_ACK;
+    setTcpHdrInfo(&tcp_hinfo, l_addr.sin_port, tcph->source, 0, 0,
+                  tcp_hinfo.flags);
+    setIpHdrInfo(&ip_hinfo, tot_len, 851, l_addr.sin_addr.s_addr, iph->saddr);
+    pinfo_s.data.size = 0;
+    pinfo_s.data.buf = NULL;
+    pinfo_s.src = &l_addr;
+    pinfo_s.dest = &client;
+    pinfo_s.th_info = &tcp_hinfo;
+    pinfo_s.iph_info = &ip_hinfo;
+    int len_send = sendPacket(tcp_socket_disconnecter, &pinfo_s);
+    if (len_send < 0)
+    {
+        return -1;
+    }
+    return 0;
+}
+
+void *getterPackets(void *arg)
+{
+    (void)arg;
+    udp_socket = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
+    if (udp_socket == -1)
+    {
+        shutdown_flag = 1;
+        exit(-1);
+    }
+    int tcp_socket_disconnecter = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
+    if (tcp_socket_disconnecter == -1)
+    {
+        shutdown_flag = 1;
+        exit(-1);
+    }
+    int one = 1;
+    if (setsockopt(tcp_socket_disconnecter, IPPROTO_IP, IP_HDRINCL, &one,
+                   sizeof(one)) < 0)
+    {
+        close(tcp_socket_disconnecter);
+        shutdown_flag = 1;
+        exit(1);
+    }
+
+    struct pollfd fds[2];
+    fds[0].fd = udp_socket;
+    fds[0].events = POLL_IN;
+    fds[1].fd = tcp_socket_disconnecter;
+    fds[1].events = POLL_IN;
+
+    while (!shutdown_flag)
+    {
+        if (poll(fds, 2, 20) < 1)
+        {
+            continue;
+        }
+        for (int i = 0; i != 2; i++)
+        {
+            if (i == 0 && fds[i].revents == POLL_IN) /*обработка udp сообщений*/
+            {
+                getUdpPacket();
+            }
+            else if (i == 1 && fds[i].revents == POLL_IN)
+            { /*обработка TCP траффика на отключение*/
+                getTcpPacketDisconeccted(tcp_socket_disconnecter);
+            }
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     if (argc > 0)
@@ -348,7 +457,7 @@ int main(int argc, char *argv[])
     }
     udp_socket = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
     tcp_socket_sender = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
-    if (udp_socket == -1 || tcp_socket_sender == -1)
+    if (tcp_socket_sender == -1)
     {
         return -1;
     }
@@ -359,7 +468,7 @@ int main(int argc, char *argv[])
     signal(SIGINT, sigHandle);
     pthread_t tid_accepter_TCP, tid_handler_udp;
     pthread_create(&tid_accepter_TCP, NULL, accepterTCP, NULL);
-    pthread_create(&tid_handler_udp, NULL, HandlerUDP, NULL);
+    pthread_create(&tid_handler_udp, NULL, getterPackets, NULL);
 
     while (!shutdown_flag)
     {
@@ -497,7 +606,7 @@ int connectionDevice(struct sockaddr_in client, device_type type,
             devices[i].is_connected = 1;
             devices[i].type = type;
             devices[i].client = client;
-            devices[i].light_mask = -1;
+            devices[i].light_mask = 0;
             devices[i].temperature = -1;
 
             /*Сохраняем имя устройства для логов*/
@@ -557,7 +666,6 @@ int disconnectionDevice(struct sockaddr_in client, proto_type proto)
         return -1;
     }
     lock_proto_devices(proto);
-
     for (int i = 0; i != MAX_DEVICE; i++)
     {
         if (memcmp(&devices[i].client, &client, sizeof(struct sockaddr_in)) ==
@@ -670,7 +778,7 @@ int getLight(struct sockaddr_in client, char *light)
     return -1;
 }
 
-int recvManager(char *json, struct sockaddr_in client, proto_type proto)
+int jsonManager(char *json, struct sockaddr_in client, proto_type proto)
 {
     if (parse(json))
     {
