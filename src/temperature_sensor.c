@@ -22,7 +22,7 @@ static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
 int client_port = 0; // 0 - не указан порт, он будет рандомизирован
 
-// Ввычисление контрольной суммы UDP
+// Ввычисление контрольной суммыUDP
 unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
                             in_addr_t dest_addr)
 {
