@@ -294,5 +294,5 @@ int tcpRecv(int sfd, char *buf, size_t size, struct sockaddr_in *l_addr,
             return TCP_ECALL;
     if (size_buf != NULL)
         *size_buf = pinfo_r.data.len;
-    return pinfo_r.data.len;
+    return 0;
 }

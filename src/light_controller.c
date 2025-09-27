@@ -191,6 +191,10 @@ static int fillSockaddrIn(struct sockaddr_in *sin, const char *addr, uint16_t po
     return 0;
 }
 
+/* принимает данные от сервера. От аргумента fl_crypt дешифрует
+полученные данные от сервера. Если данные соответствуют json
+формату, то данные обрабатываются и выполняются в зависимости от
+команды, иначе обрабатывает ошибка и выход контроллера света.  */
 static int handlerLightController(int sfd, char *data[2], struct sockaddr_in *addr[2], int fl_crypt)
 {
     if (data == NULL || data[0] == NULL || data[1] == NULL)
@@ -202,19 +206,20 @@ static int handlerLightController(int sfd, char *data[2], struct sockaddr_in *ad
     char number[BUF_SIZE];
     char *data_ptr = fl_crypt ? data[1] : data[0];
     uint32_t state_light;
-    int retval;
+    int retval, size_recv;
 
     while (1)
     {
-        while ((retval = tcpRecv(sfd, data[0], DATA_SIZE, addr[0], addr[1], NULL)) < 0)
+        while ((retval = tcpRecv(sfd, data[0], DATA_SIZE - 1, addr[0], addr[1], &size_recv)) < 0)
         {
             if (retval == TCP_EAGAIN)
                 continue;
             else
                 handle_error("Light controller: tcpRecv.\n");
         }
+        data[0][size_recv] = '\0';
         if (fl_crypt)
-            if (Decrypt(data[0], strlen(data[0]), data[1], sizeof(data[1])) == -1)
+            if (Decrypt(data[0], size_recv, data[1], DATA_SIZE) == -1)
                 handle_error("Light controller: cannot decrypt message.\n");
         if (jGetVal(data_ptr, "cmd", value) == -1)
             handle_error("Light controller: jGetVal error (handlerLightController).\n");
@@ -275,6 +280,9 @@ static int handlerLightController(int sfd, char *data[2], struct sockaddr_in *ad
     return 0;
 }
 
+/* запуск контроллера света. Создается сырой сокет, ищется сервер в сети,
+выполняется соединение к серверу, сохранение данных для обработки сигнала
+sigint. Если произошла ошибка, то возвращается -1 и выводится ошибка, иначе 0.*/
 static int runLightController(const char *argv[2], int fl_crypt)
 {
     if (argv == NULL || argv[0] == NULL || argv[1] == NULL || fl_crypt < 0)
@@ -322,11 +330,7 @@ static int runLightController(const char *argv[2], int fl_crypt)
         handle_error("Light controller: error send connect json to the server.\n");
     print_message("Connect to server success!\n");
 
-<<<<<<< HEAD
-    if (handlerLightController(sfd, data, &l_addr, &sv) == -1)
-=======
     if (handlerLightController(sfd, data_ptr, addr_ptr, fl_crypt) == -1)
->>>>>>> 98333fc (Encryption has been implemented for light controller)
         return -1;
     return 0;
 }
@@ -363,11 +367,7 @@ int main(int argc, char *argv[])
 
     signal(SIGINT, sigintHandler);
 
-<<<<<<< HEAD
-    if (runLightController(argv) == -1)
-=======
     if (runLightController((const char **)args, fl_crypt) == -1)
->>>>>>> 98333fc (Encryption has been implemented for light controller)
         exit(EXIT_FAILURE);
     exit(EXIT_SUCCESS);
 }

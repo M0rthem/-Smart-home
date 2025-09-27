@@ -23,7 +23,8 @@ static double wtime()
 
 static int setIpHeader(struct iphdr *iph, struct ip_header_info *inf)
 {
-    if (iph == NULL || inf == NULL) return -1;
+    if (iph == NULL || inf == NULL)
+        return -1;
     iph->ihl = 5;
     iph->version = 4;
     iph->tos = 0;
@@ -40,7 +41,8 @@ static int setIpHeader(struct iphdr *iph, struct ip_header_info *inf)
 
 static int setTcpHeader(struct tcphdr *tcph, struct tcp_header_info *inf)
 {
-    if (tcph == NULL || inf == NULL) return -1;
+    if (tcph == NULL || inf == NULL)
+        return -1;
     tcph->th_sport = inf->src_port;
     tcph->th_dport = inf->dst_port;
     tcph->th_seq = htonl(inf->seq);
@@ -61,7 +63,8 @@ int checkIph(struct iphdr *iph, struct sockaddr_in *src,
         return -1;
     if (src == NULL)
     {
-        if (iph->daddr != dest->sin_addr.s_addr) return -1;
+        if (iph->daddr != dest->sin_addr.s_addr)
+            return -1;
     }
     else
     {
@@ -75,7 +78,8 @@ int checkIph(struct iphdr *iph, struct sockaddr_in *src,
 int checkTcph(struct tcphdr *tcph, struct sockaddr_in *src,
               struct sockaddr_in *dest)
 {
-    if (tcph == NULL || dest == NULL) return -1;
+    if (tcph == NULL || dest == NULL)
+        return -1;
     if (src == NULL)
     {
         if (tcph->th_dport != dest->sin_port || tcph->th_flags != TCP_SYN)
@@ -114,7 +118,8 @@ static uint16_t csum(uint16_t *ptr, int nbytes)
 
 int sendPacket(int sfd, struct packet_info_snd *pinfo)
 {
-    if (pinfo == NULL) return PACKET_EARG;
+    if (pinfo == NULL)
+        return PACKET_EARG;
 
     char buf[MTU] = {0};
     struct iphdr *iph = (struct iphdr *)buf;
@@ -138,7 +143,8 @@ int sendPacket(int sfd, struct packet_info_snd *pinfo)
                           (struct sockaddr *)pinfo->dest,
                           sizeof(struct sockaddr_in))) == -1)
     {
-        if (errno == EAGAIN) return PACKET_EAGAIN;
+        if (errno == EAGAIN)
+            return PACKET_EAGAIN;
         return PACKET_ECALL;
     }
     return msg_len;
@@ -146,7 +152,8 @@ int sendPacket(int sfd, struct packet_info_snd *pinfo)
 
 int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
 {
-    if (res == NULL || res->l_addr == NULL || timeval <= 0) return PACKET_EARG;
+    if (res == NULL || res->l_addr == NULL || timeval <= 0)
+        return PACKET_EARG;
 
     char recv_buf[MTU] = {0};
     struct iphdr *iph = (struct iphdr *)recv_buf;
@@ -155,13 +162,15 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
     size_t data_len;
     ssize_t msg_len;
     double end_time = wtime() + timeval;
+    res->data.len = 0;
 
     while (1)
     {
         while ((msg_len = recvfrom(sfd, recv_buf, MTU - 1, 0, NULL, NULL)) ==
                -1)
         {
-            if (wtime() >= end_time) return PACKET_EAGAIN;
+            if (wtime() >= end_time)
+                return PACKET_EAGAIN;
             if (errno == EAGAIN)
             {
                 struct timespec ping;
@@ -173,9 +182,12 @@ int recvPacket(int sfd, struct packet_info_rcv *res, int timeval)
             else
                 return PACKET_ECALL;
         }
-        if (wtime() >= end_time) return PACKET_EAGAIN;
-        if (checkIph(iph, res->src, res->l_addr) == -1) continue;
-        if (checkTcph(tcph, res->src, res->l_addr) == -1) continue;
+        if (wtime() >= end_time)
+            return PACKET_EAGAIN;
+        if (checkIph(iph, res->src, res->l_addr) == -1)
+            continue;
+        if (checkTcph(tcph, res->src, res->l_addr) == -1)
+            continue;
         int ip_header_len = iph->ihl * 4;
         int tcp_header_len = tcph->th_off * 4;
         data_len = msg_len - ip_header_len - tcp_header_len;
