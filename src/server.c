@@ -279,8 +279,9 @@ void printUDPdevices()
         char buffer[256];
         if (devices_udp[i].is_connected != 0)
         {
-            snprintf(buffer, sizeof(buffer), "id - %d, name - %s, temp - %f\n",
-                     id, devices_udp[i].dev_name, devices_udp[i].temperature);
+            snprintf(buffer, sizeof(buffer),
+                     "id - %d, name - %s, temp - %.1f\n", id,
+                     devices_udp[i].dev_name, devices_udp[i].temperature);
             write(1, buffer, strlen(buffer));
         }
     }
@@ -495,10 +496,11 @@ int sendCCtoTcp(int fd, struct sockaddr_in client)
     char *send_msg = command;
     if (is_enc)
     {
-        if (Decrypt(command, strlen(command), command_encr,
+        if (Encrypt(command, strlen(command), command_encr,
                     sizeof(command_encr)))
         {
             logg(logfile, "cannot send encr msg\n");
+            return -1;
         }
         send_msg = command_encr;
     }
@@ -858,6 +860,12 @@ int getTemp(struct sockaddr_in client, char *temp)
                      "get temperature from %s: %.1f\n", devices_udp[i].dev_name,
                      temperature);
             logg(logfile, log_msg);
+
+            if (temperature > 29.5)
+            {
+                sendCCAllTcp();
+            }
+
             unlock_udp_devices();
             return 0;
         }
