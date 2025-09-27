@@ -11,6 +11,8 @@
 #define TS_MSGS "TS"
 #define SEND_MSG "send"
 
+extern char SERVER_IP[13];
+
 typedef enum proto_type
 {
     TCP,

@@ -483,22 +483,32 @@ void *stats_writer_thread(void *arg)
 
 int main(int argc, char *argv[])
 {
-    if (argc > 0)
+    int opt;
+    int a_flag_exist = 0;
+    struct in_addr sa;
+    while ((opt = getopt(argc, argv, "a:e")) != -1)
     {
-        int opt;
-        while ((opt = getopt(argc, argv, "e")) != -1)
+        switch (opt)
         {
-            switch (opt)
-            {
-                case 'e':
-                    is_enc = 1;
-                    break;
-                case '?':
-                    logg(logfile, "inncorect arguments\n");
-                    return -1;
-            }
+            case 'e':
+                is_enc = 1;
+                break;
+            case 'a':
+                if (inet_pton(AF_INET, optarg, &(sa.s_addr)) <= 0) return -1;
+                strncpy(SERVER_IP, optarg, strlen(optarg));
+                a_flag_exist = 1;
+                break;
+            case '?':
+                logg(logfile, "inncorect arguments\n");
+                return -1;
         }
     }
+    if (!a_flag_exist)
+    {
+        logg(logfile, "Need flag -a!\n");
+        return -1;
+    }
+
     udp_socket = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
     tcp_socket_sender = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
     if (tcp_socket_sender == -1)
