@@ -3,6 +3,8 @@
 #include <netinet/ip.h>
 #include <netinet/udp.h>
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -11,7 +13,8 @@
 #include "temperature_sensor.h"
 
 #define BROADCAST_ADDR "255.255.255.255"
-#define MTU 476
+
+#define BUF_SIZE 50
 
 #define MSG_SEND_CL "{\"ask\": \"WHO S\"}"
 #define MSG_SEND_SV "{\"ans\": \"Im S\"}"
@@ -33,9 +36,11 @@
 static int fillSockaddrIn(struct sockaddr_in *sin, char *addr,
                           unsigned short port)
 {
-    if (sin == NULL || addr == NULL) return -1;
+    if (sin == NULL || addr == NULL)
+        return -1;
     memset(sin, 0, sizeof(struct sockaddr_in));
-    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0) return -1;
+    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0)
+        return -1;
     sin->sin_family = AF_INET;
     sin->sin_port = htons(port);
     return 0;
@@ -51,21 +56,31 @@ static int fillSockaddrIn(struct sockaddr_in *sin, char *addr,
 sv_addr и sv_port, если есть данные от сервера, иначе -1 и выводит ошибку в
 терминал.
 */
-int recvDataServer(char *sv_addr, uint16_t *sv_port)
+int recvDataServer(const char *l_addr, char *sv_addr, uint16_t *sv_port, int fl_crypt)
 {
-    if (sv_addr == NULL || sv_port == NULL) return -1;
+    if (l_addr == NULL || sv_addr == NULL || sv_port == NULL)
+        return -1;
 
     int sfd;
     struct timeval tv;
-    struct sockaddr_in brd, sv;
+    struct sockaddr_in brd, sv, cl;
     socklen_t sv_len;
     ssize_t msg_len;
-    char buf[MTU];
+    char buf[BUF_SIZE], buf1[BUF_SIZE], buf2[BUF_SIZE], buf3[BUF_SIZE];
     int count_send = 0;
     int en = 1;
 
     if ((sfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         handle_error("recv_data_server: socket", -1);
+
+    srand(time(NULL));
+    memset(&cl, 0, sizeof(struct sockaddr_in));
+    if (inet_pton(AF_INET, l_addr, &cl.sin_addr) < 0)
+        handle_error("recv_data_server: inet pton", -1);
+    cl.sin_port = 45000 + rand() % 10000;
+    cl.sin_family = AF_INET;
+    if (bind(sfd, (struct sockaddr *)&cl, sizeof(struct sockaddr_in)) == -1)
+        handle_error("recv_data_server: bind", -1);
 
     tv.tv_sec = TV_SEC;
     tv.tv_usec = 0;
@@ -77,37 +92,41 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
         handle_error("recv_data_server: setsockopt broadcast", -1);
 
     if (fillSockaddrIn(&brd, BROADCAST_ADDR, SERVER_PORT) == -1)
-        handle_error("recv data server: fill sockaddr in broadcast", -1);
+        handle_error("recv_data_server: fill sockaddr in broadcast", -1);
 
-    char msg_send_cl[] = "{\"ask\": \"WHO S\"}";
-    char msg_send_cl_enc[50];
-    Encrypt(msg_send_cl, strlen(msg_send_cl), msg_send_cl_enc,
-            sizeof(msg_send_cl_enc));
+    if (fl_crypt)
+    {
+        memcpy(buf, MSG_SEND_CL, strlen(MSG_SEND_CL) + 1);
+        if (Encrypt(buf, strlen(buf), buf1, sizeof(buf1)) == -1)
+            handle_error("recv_data_server: error encrypt", -1);
+    }
+    else
+        memcpy(buf1, MSG_SEND_CL, strlen(MSG_SEND_CL) + 1);
 
     while (1)
     {
-        if (sendto(sfd, msg_send_cl_enc, strlen(msg_send_cl_enc), 0,
-                   (struct sockaddr *)&brd, sizeof(brd)) == -1)
+        if (sendto(sfd, buf1, strlen(buf1), 0, (struct sockaddr *)&brd, sizeof(brd)) == -1)
             handle_error("recv_data_server: sendto", -1);
         sv_len = sizeof(struct sockaddr_in);
-        msg_len = recvfrom(sfd, buf, MTU, 0, (struct sockaddr *)&sv, &sv_len);
+        msg_len = recvfrom(sfd, buf2, BUF_SIZE, 0, (struct sockaddr *)&sv, &sv_len);
+        buf2[msg_len] = '\0';
         if (msg_len == -1)
             count_send++;
-        else
+        else if (fl_crypt)
         {
-            char msg_send[50];
-            if (Decrypt(buf, msg_len, msg_send, sizeof(msg_send)))
-            {
+            if (Decrypt(buf2, strlen(buf2), buf3, sizeof(buf3)) == -1)
                 continue;
-            }
-            if (strcmp(msg_send, MSG_SEND_SV) != 0) continue;
-            if (inet_ntop(AF_INET, &sv.sin_addr, sv_addr, 16) == NULL)
-                handle_error("recv_data_server: inet ntop", -1);
-            *sv_port = ntohs(sv.sin_port);
-            break;
+            if (strcmp(buf3, MSG_SEND_SV) == 0)
+                break;
         }
-        if (count_send == 5) handle_error("recv_data_server: recvfrom", -1);
+        else if (strcmp(buf2, MSG_SEND_SV) == 0)
+            break;
+        if (count_send == 5)
+            handle_error("recv_data_server: timeout", -1);
     }
+    if (inet_ntop(AF_INET, &sv.sin_addr, sv_addr, 16) == NULL)
+        handle_error("recv_data_server: inet ntop", -1);
+    *sv_port = ntohs(sv.sin_port);
     shutdown(sfd, SHUT_RDWR);
     return 0;
 }
@@ -122,17 +141,20 @@ int recvDataServer(char *sv_addr, uint16_t *sv_port)
 */
 void *sendDataServer(void *data)
 {
-    if (data == NULL) return NULL;
+    if (data == NULL)
+        return NULL;
 
     struct brd_thread_info *tinfo = (struct brd_thread_info *)data;
     char *sv_addr = tinfo->addr;
     uint16_t sv_port = tinfo->port;
+    int fl_crypt = tinfo->fl_crypt;
 
     int sfd, sfd_brd;
     struct sockaddr_in brd, sv, cl;
     socklen_t cl_len;
     ssize_t msg_len;
-    char buf[MTU];
+    char buf[BUF_SIZE], buf1[BUF_SIZE];
+    char *buf_ptr = fl_crypt ? buf1 : buf;
 
     if ((sfd_brd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == -1)
         handle_error("send_data_server: socket broadcast", NULL);
@@ -154,15 +176,25 @@ void *sendDataServer(void *data)
     while (1)
     {
         cl_len = sizeof(struct sockaddr_in);
-        msg_len =
-            recvfrom(sfd_brd, buf, MTU, 0, (struct sockaddr *)&cl, &cl_len);
-        if (msg_len == -1) handle_error("send_data_server: recvfrom", NULL);
-        buf[msg_len] = '\0';
-        write(STDIN_FILENO, buf, strlen(buf));
-        write(STDIN_FILENO, "\n", 1);
-        if (strcmp(buf, MSG_SEND_CL) != 0) continue;
-        if (sendto(sfd, MSG_SEND_SV, strlen(MSG_SEND_SV) + 1, 0,
-                   (struct sockaddr *)&cl, cl_len) == -1)
+        msg_len = recvfrom(sfd_brd, buf, BUF_SIZE, 0, (struct sockaddr *)&cl, &cl_len);
+        if (msg_len == -1)
+            handle_error("send_data_server: recvfrom", NULL);
+        if (fl_crypt)
+        {
+            if (Decrypt(buf, strlen(buf), buf1, sizeof(buf1)) == -1)
+                continue;
+        }
+        else if (strcmp(buf_ptr, MSG_SEND_CL) != 0)
+            continue;
+        if (fl_crypt)
+        {
+            if (Encrypt(buf1, strlen(buf1), buf, sizeof(buf)) == -1)
+                handle_error("send_data_server: encrypt", NULL);
+        }
+        else
+            memcpy(buf, MSG_SEND_SV, strlen(MSG_SEND_SV));
+
+        if (sendto(sfd, buf, strlen(buf) + 1, 0, (struct sockaddr *)&cl, cl_len) == -1)
             handle_error("send_data_server: sendto", NULL);
     }
     return NULL;

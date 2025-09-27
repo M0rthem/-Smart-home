@@ -5,8 +5,8 @@ LIB = ./lib
 INC = ./inc
 BIN = ./bin
 
-CFLAGS = -Wall -Werror
-INCLUDE = -I $(INC)
+CFLAGS = -Wall -Werror -Wextra -std=c17
+INCLUDE = -I $(INC) -L .
 
 SRC_ALL = $(wildcard $(SRC)/*.c)
 OBJ_ALL = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRC))
@@ -49,13 +49,13 @@ $(ENCRYPT_LIB): $(OBJ_ENCRYPT)
 	ar rcs $@ $^
 
 $(SERVER): $(OBJ_SERVER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
-	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^
 
 $(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB) $(ENCRYPT_LIB)
-	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^
 
 $(LIGHT_CONTROLLER): $(OBJ_LIGHT_CONTROLLER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
-	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^ -L $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^
 
 $(OBJ)/%.o: $(SRC)/%.c
 	$(CC) $(CFLAGS) $(INCLUDE) -c $< -o $@ 

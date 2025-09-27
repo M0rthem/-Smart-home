@@ -7,9 +7,10 @@ struct brd_thread_info
 {
     char *addr;
     uint16_t port;
+    int fl_crypt;
 };
 
-int recvDataServer(char *sv_addr, uint16_t *sv_port);
+int recvDataServer(const char *l_addr, char *sv_addr, uint16_t *sv_port, int fl_crypt);
 void *sendDataServer(void *data);
 
 #endif
