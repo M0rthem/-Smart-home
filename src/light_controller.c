@@ -85,20 +85,21 @@ static int setStateLight(long id, state_light_t state, uint32_t *result)
 
     switch (state)
     {
-        case LIGHT_ACCIDENT:
-            light = 0;
+    case LIGHT_ACCIDENT:
+        light = 0;
+        break;
+    case LIGHT_ON:
+    case LIGHT_OFF:
+        if (id < 0 || id > 31)
             break;
+        switch (state)
+        {
         case LIGHT_ON:
-        case LIGHT_OFF:
-            if (id < 0 || id > 31) break;
-            switch (state)
-            {
-                case LIGHT_ON:
-                    light |= (1 << id);
-                    break;
-                default:
-                    light &= ~(1 << id);
-            }
+            light |= (1 << id);
+            break;
+        default:
+            light &= ~(1 << id);
+        }
     }
     *result = light;
     return 0;
@@ -109,23 +110,27 @@ static int createRawSocket()
     int sfd;
     int one = 1;
 
-    if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_TCP)) == -1) return -1;
+    if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_TCP)) == -1)
+        return -1;
     if (setsockopt(sfd, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one)) == -1)
         return -1;
     int flags = fcntl(sfd, F_GETFL);
-    if (fcntl(sfd, F_SETFL, flags | O_NONBLOCK) == -1) return -1;
+    if (fcntl(sfd, F_SETFL, flags | O_NONBLOCK) == -1)
+        return -1;
     return sfd;
 }
 
 static int fillSockaddrIn(struct sockaddr_in *sin, const char *addr,
                           uint16_t port)
 {
-    if (sin == NULL || addr == NULL) return -1;
+    if (sin == NULL || addr == NULL)
+        return -1;
 
     memset(sin, 0, sizeof(struct sockaddr_in));
     sin->sin_port = htons(port);
 
-    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0) return -1;
+    if (inet_pton(AF_INET, addr, &sin->sin_addr) <= 0)
+        return -1;
 
     sin->sin_family = AF_INET;
     return 0;
@@ -256,7 +261,8 @@ static int runLightController(char *argv[])
             "Light controller: error send connect json to the server.\n");
     print_message("Connect to server success!\n");
 
-    if (handlerLightController(sfd, data, &l_addr, &sv) == -1) return -1;
+    if (handlerLightController(sfd, data, &l_addr, &sv) == -1)
+        return -1;
     return 0;
 }
 
@@ -269,6 +275,7 @@ int main(int argc, char *argv[])
 
     signal(SIGINT, sigintHandler);
 
-    if (runLightController(argv) == -1) exit(EXIT_FAILURE);
+    if (runLightController(argv) == -1)
+        exit(EXIT_FAILURE);
     exit(EXIT_SUCCESS);
 }

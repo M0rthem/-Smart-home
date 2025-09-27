@@ -20,8 +20,9 @@ static int log_fd = -1;
 static struct sockaddr_in server_addr, bc_addr;
 static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
+int client_port = 0;  // 0 - не указан порт, он будет рандомизирован
 
-// Ввычисление контрольной суммы UDP
+// Ввычисление контрольной суммыUDP
 unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
                             in_addr_t dest_addr)
 {
@@ -119,7 +120,7 @@ ssize_t send_udp_packet(const char *data, size_t data_len,
     struct udphdr *udph = (struct udphdr *)packet;
 
     // Заполнение UDP-заголовка
-    udph->source = htons(CLIENT_PORT);
+    udph->source = htons(client_port);
     udph->dest = htons(SERVER_PORT);
     udph->len = htons(sizeof(struct udphdr) + data_len);
     udph->check = 0;
@@ -160,6 +161,32 @@ void send_connect()  // Функция для подключения
     }
 }
 
+void send_disconnect()
+{
+    char json_buf[BUFFER_SIZE];
+    build_json(json_buf, "CC", 0.0);
+    char buff_enc[BUFFER_SIZE];
+    char *send_msg = json_buf;
+    size_t msg_len = strlen(json_buf);
+    if (is_enc)
+    {
+        if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+        {
+            log_message("cannot encrypt msg", 19);
+            return;
+        }
+        send_msg = buff_enc;
+        msg_len = strlen(buff_enc);
+    }
+    ssize_t sent = send_udp_packet(send_msg, msg_len, &server_addr);
+    if (sent >= 0)
+    {
+        log_message(json_buf, strlen(json_buf));
+        log_message("Sent disconnect", 14);
+    }
+}
+
+/*
 void send_disconnect()  // Функция для отключения
 {
     char json_buf[BUFFER_SIZE];
@@ -177,6 +204,8 @@ void send_disconnect()  // Функция для отключения
         log_message("Sent disconnect", 14);
     }
 }
+
+*/
 
 int find_server()
 {
@@ -273,10 +302,13 @@ int find_server()
 
 int main(int argc, char *argv[])
 {
+    srand(time(NULL) + getpid());  // Seed для рандома, с учётом PID для
+                                   // уникальности между процессами
+
     if (argc > 1)
     {
         int opt;
-        while ((opt = getopt(argc, argv, "n:e")) != -1)
+        while ((opt = getopt(argc, argv, "n:ep:")) != -1)  // Добавили :p
         {
             switch (opt)
             {
@@ -286,15 +318,35 @@ int main(int argc, char *argv[])
                 case 'e':
                     is_enc = 1;
                     break;
+                case 'p':
+                    client_port = atoi(optarg);
+                    if (client_port < 1024 || client_port > 65535)
+                    {  // Валидация
+                        log_message("Invalid port (must be 1024-65535)", 33);
+                        return 1;
+                    }
+                    break;
                 case '?':
                     log_message("неизвестная опция", 34);
                     break;
             }
         }
     }
-    srand(time(NULL));
+
+    // Если порт не указан, выбрать случайно (1025-65535)
+    if (client_port == 0)
+    {
+        client_port = 1025 + rand() % (65535 - 1025 + 1);
+    }
+
+    // Лог порта для отладки
+    char port_log[50];
+    snprintf(port_log, sizeof(port_log), "Using client port: %d", client_port);
+    // Откроем лог после, но для простоты можно вывести в stderr если нужно
+
     log_fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (log_fd < 0) return 1;
+    log_message(port_log, strlen(port_log));  // Запишем порт в лог
 
     signal(SIGINT, sigint_handler);
 
@@ -311,7 +363,7 @@ int main(int argc, char *argv[])
     struct sockaddr_in client_addr;
     memset(&client_addr, 0, sizeof(client_addr));
     client_addr.sin_family = AF_INET;
-    client_addr.sin_port = htons(CLIENT_PORT);
+    client_addr.sin_port = htons(client_port);  // Используем переменную
     client_addr.sin_addr.s_addr = INADDR_ANY;
 
     if (bind(sock, (struct sockaddr *)&client_addr, sizeof(client_addr)) < 0)
