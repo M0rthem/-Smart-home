@@ -344,7 +344,8 @@ int getTcpPacketDisconeccted(int tcp_socket_disconnecter)
     int payload_len = ntohs(iph->tot_len) - (iph->ihl * 4 + tcph->doff * 4);
     client.sin_addr.s_addr = iph->saddr;
     client.sin_port = tcph->source;
-    if (ntohs(tcph->dest) != SERVER_PORT && tcph->th_flags & TH_FIN) return 1;
+    if (ntohs(tcph->dest) != SERVER_PORT || !(tcph->th_flags & TH_FIN))
+        return 1;
     if (payload_len <= 0) return 1;
     payload[payload_len] = '\0';
     char payload_decr[MAX_PACKET_PAYLOAD_SIZE];
