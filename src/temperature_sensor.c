@@ -166,12 +166,19 @@ void send_disconnect() // Функция для отключения
     char json_buf[BUFFER_SIZE];
     build_json(json_buf, "CC", 0.0);
     char buff_enc[BUFFER_SIZE];
-    if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+    char *send_msg = json_buf;
+    size_t msg_len = strlen(json_buf);
+    if (is_enc)
     {
-        log_message("cannot encrypt msg", 19);
-        return;
+        if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+        {
+            log_message("cannot encrypt msg", 19);
+            return;
+        }
+        send_msg = buff_enc;
+        msg_len = strlen(buff_enc);
     }
-    ssize_t sent = send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
+    ssize_t sent = send_udp_packet(send_msg, msg_len, &server_addr);
     if (sent >= 0)
     {
         log_message(json_buf, strlen(json_buf));
