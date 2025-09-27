@@ -3,7 +3,6 @@
 #include "server.h"
 
 #include <arpa/inet.h>
-// #include <bits/pthreadtypes.h>
 #include <ctype.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -21,7 +20,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <tcp.h>
-#include <time.h>  // Для sleep в потоке статистики
+#include <time.h>
 #include <unistd.h>
 
 #include "config.h"
@@ -29,6 +28,7 @@
 #include "encrypt.h"
 #include "jparce.h"
 #include "packet.h"
+#include "serverUdps.h"
 #include "tcp.h"
 #include "temperature_sensor.h"
 
@@ -78,6 +78,8 @@ void sigHandle(int sig)
     (void)sig;
     write(1, "\n", 1);
     shutdown_flag = 1;
+    sendCCAllTcp();
+    sendCCAllUdp();
 }
 
 void *accepterTCP(void *arg)
@@ -481,6 +483,73 @@ void *stats_writer_thread(void *arg)
     return NULL;
 }
 
+int sendCCtoTcp(int fd, struct sockaddr_in client)
+{
+    struct sockaddr_in l_addr;
+    l_addr.sin_addr.s_addr = inet_addr(SERVER_IP);
+    l_addr.sin_port = htons(SERVER_PORT);
+    l_addr.sin_family = AF_INET;
+    char command[] = "{\"cmd\": \"CC\", \"type\": \"serv\"}";
+    char command_encr[50];
+    char *send_msg = command;
+    if (is_enc)
+    {
+        if (Decrypt(command, strlen(command), command_encr,
+                    sizeof(command_encr)))
+        {
+            logg(logfile, "cannot send encr msg\n");
+        }
+        send_msg = command_encr;
+    }
+    return tcpSend(fd, send_msg, strlen(send_msg), &l_addr, &client, EXIT);
+}
+
+int sendCCtoUdp(struct sockaddr_in client)
+{
+    char command[] = "{\"cmd\": \"CC\", \"type\": \"serv\"}";
+    char command_encr[50];
+    char *send_msg = command;
+    if (is_enc)
+    {
+        if (Decrypt(command, strlen(command), command_encr,
+                    sizeof(command_encr)))
+        {
+            logg(logfile, "cannot send encr msg\n");
+        }
+        send_msg = command_encr;
+    }
+    return sendto(udp_socket, send_msg, strlen(send_msg), 0, &client,
+                  sizeof(client));
+}
+
+void sendCCAllTcp()
+{
+    lock_tcp_devices();
+    for (int i = 0; i != MAX_DEVICE; i++)
+    {
+        if (!devices_tcp[i].is_connected) continue;
+        sendCCtoTcp(devices_tcp[i].tcp_fd, devices_tcp[i].client);
+        devices_tcp[i].is_connected = 0;
+        unlock_tcp_devices();
+        return;
+    }
+    unlock_tcp_devices();
+}
+
+void sendCCAllUdp()
+{
+    lock_udp_devices();
+    for (int i = 0; i != MAX_DEVICE; i++)
+    {
+        if (!devices_udp[i].is_connected) continue;
+        sendCCtoUdp(devices_udp[i].client);
+        devices_udp[i].is_connected = 0;
+        unlock_udp_devices();
+        return;
+    }
+    unlock_udp_devices();
+}
+
 int main(int argc, char *argv[])
 {
     int opt;
@@ -559,7 +628,7 @@ int main(int argc, char *argv[])
                 getLightId(id, num, is_on);
                 break;
             case 4:
-                shutdown_flag = 1;
+                sigHandle(SIGINT);
                 break;
         }
     }
