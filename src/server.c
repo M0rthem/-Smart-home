@@ -123,11 +123,16 @@ void *accepterTCP(void *arg)
         {
             continue;
         }
-        char json[MAX_JSON_SIZE];
-
-        if (Decrypt(buff, size_buff, json, sizeof(json)))
+        char json_decr[MAX_JSON_SIZE];
+        char *json = buff;
+        if (is_enc)
         {
-            logg(logfile, "cannot decrypt masg\n");
+            if (Decrypt(buff, size_buff, json_decr, MAX_JSON_SIZE))
+            {
+                logg(logfile, "cannot decrypt msg\n");
+                continue;
+            }
+            json = json_decr;
         }
 
         char buff_type[15];
