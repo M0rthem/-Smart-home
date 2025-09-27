@@ -20,7 +20,7 @@ static int log_fd = -1;
 static struct sockaddr_in server_addr, bc_addr;
 static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
-int client_port = 0; // 0 означает "не указан", будет рандомизирован
+int client_port = 0; // 0 - не указан порт, он будет рандомизирован
 
 // Ввычисление контрольной суммы UDP
 unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
@@ -161,7 +161,7 @@ void send_connect() // Функция для подключения
     }
 }
 
-void send_disconnect() // Функция для отключения
+void send_disconnect() // Теперь без -e отправляется чистый JSON.
 {
     char json_buf[BUFFER_SIZE];
     build_json(json_buf, "CC", 0.0);
@@ -185,6 +185,27 @@ void send_disconnect() // Функция для отключения
         log_message("Sent disconnect", 14);
     }
 }
+
+/*
+void send_disconnect()  // Функция для отключения
+{
+    char json_buf[BUFFER_SIZE];
+    build_json(json_buf, "CC", 0.0);
+    char buff_enc[BUFFER_SIZE];
+    if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
+    {
+        log_message("cannot encrypt msg", 19);
+        return;
+    }
+    ssize_t sent = send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
+    if (sent >= 0)
+    {
+        log_message(json_buf, strlen(json_buf));
+        log_message("Sent disconnect", 14);
+    }
+}
+
+*/
 
 int find_server()
 {
