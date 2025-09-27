@@ -473,7 +473,10 @@ void *stats_writer_thread(void *arg)
         unlock_tcp_devices();
         unlock_udp_devices();
 
-        sleep(5);  // Задержка 5 секунд
+        for (int i = 0; i < 50 && !shutdown_flag; i++) /*задержка 5 сек*/
+        {
+            usleep(100000);  // 100 ms
+        }
     }
     return NULL;
 }
