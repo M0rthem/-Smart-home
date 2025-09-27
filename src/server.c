@@ -194,26 +194,37 @@ int getLightId(int id, int numberLight, int is_on)
              "{\"cmd\": \"set_light\", \"id\": %d, \"state\": \"%s\"}",
              numberLight, (is_on == 1) ? "on" : "off");
     char json_encr[MAX_PACKET_PAYLOAD_SIZE];
-    if (Encrypt(json, strlen(json), json_encr, sizeof(json_encr)))
+    char *send_msg = json;
+    if (is_enc)
     {
-        logg(logfile, "cannot encr msg\n");
-        return -1;
+        if (Encrypt(json, strlen(json), json_encr, sizeof(json_encr)))
+        {
+            logg(logfile, "cannot encr msg\n");
+            return -1;
+        }
+        send_msg = json_encr;
     }
-    if (tcpSend(target_fd, json_encr, strlen(json_encr), &l_addr,
-                &target_client, MSG))
+    if (tcpSend(target_fd, send_msg, strlen(send_msg), &l_addr, &target_client,
+                MSG))
     {
         return -1;
     }
     int buf_len;
-    if (tcpRecv(target_fd, json_encr, sizeof(json_encr), &l_addr,
-                &target_client, &buf_len))
+    if (tcpRecv(target_fd, json, sizeof(json), &l_addr, &target_client,
+                &buf_len))
         return -1;
-    if (Decrypt(json_encr, buf_len, json, sizeof(json)))
+    char rec_msg_dec[MAX_JSON_SIZE];
+    char *rec_msg = json;
+    if (is_enc)
     {
-        logg(logfile, "cannot decrypt msg\n");
-        return -1;
+        if (Decrypt(json, buf_len, rec_msg_dec, sizeof(rec_msg_dec)))
+        {
+            logg(logfile, "cannot decrypt msg\n");
+            return -1;
+        }
+        rec_msg = rec_msg_dec;
     }
-    if (jsonManager(json, target_client, TCP) == -1) return -1;
+    if (jsonManager(rec_msg, target_client, TCP) == -1) return -1;
     return 0;
 }
 
