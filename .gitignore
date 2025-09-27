@@ -12,3 +12,4 @@ PASS.txt
 compile_commands.json
 .clang-format
 .cache/
+__pycache__
