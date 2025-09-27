@@ -2,7 +2,6 @@
 #define SERVER_H
 
 #include "devices.h"
-#include "serverUdps.h"
 
 #define WHO_S_MSG "WHO S"
 #define C_MSG "C"
@@ -28,6 +27,10 @@ int getTypeFromStr(char *str, device_type *type);
 int getTemp(struct sockaddr_in client, char *temp);
 int jsonManager(char *json, struct sockaddr_in client, proto_type proto);
 void logg(const char *path, char *str);
+int sendCCtoTcp(int fd, struct sockaddr_in client);
+int sendCCtoUdp(struct sockaddr_in client);
+void sendCCAllTcp();
+void sendCCAllUdp();
 
 extern int is_enc;
 
