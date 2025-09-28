@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 
 #include "server.h"
-//////
+
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <fcntl.h>
@@ -37,6 +37,7 @@
 
 device_t devices_udp[MAX_DEVICE] = { 0 };
 device_t devices_tcp[MAX_DEVICE] = { 0 };
+time_t udp_last_receive[MAX_DEVICE] = { 0 };
 pthread_mutex_t mutex_udp = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_tcp = PTHREAD_MUTEX_INITIALIZER;
 void
@@ -63,9 +64,6 @@ unlock_tcp_devices ()
 
 static ring_buffer_t log_buffer;
 static int buffer_initialized = 0;
-
-void sendAllAccident ();
-int sendAccidentToTcp (int fd, struct sockaddr_in client);
 
 void
 init_log_buffer (void)
@@ -162,9 +160,8 @@ accepterTCP (void *arg)
         }
       char buff[MAX_PACKET_PAYLOAD_SIZE];
       int size_buff;
-      if ((size_buff
-           = tcpRecv (tcp_socket_accepter, buff, sizeof (buff), &laddr, &cli))
-          < 0)
+      if (tcpRecv (tcp_socket_accepter, buff, sizeof (buff), &laddr, &cli,
+                   &size_buff))
         {
           continue;
         }
@@ -261,9 +258,8 @@ getLightId (int id, int numberLight, int is_on)
       return -1;
     }
   int buf_len;
-  if ((buf_len
-       = tcpRecv (target_fd, json, sizeof (json), &l_addr, &target_client))
-      < 0)
+  if (tcpRecv (target_fd, json, sizeof (json), &l_addr, &target_client,
+               &buf_len))
     return -1;
   char rec_msg_dec[MAX_JSON_SIZE];
   char *rec_msg = json;
@@ -327,7 +323,7 @@ printTCPdevices ()
       char buffer[256];
       if (devices_tcp[i].is_connected != 0)
         {
-          snprintf (buffer, sizeof (buffer), "id - %d, name - %s, mask - %u\n",
+          snprintf (buffer, sizeof (buffer), "id - %d, name - %s, mask - %d\n",
                     id, devices_tcp[i].dev_name, devices_tcp[i].light_mask);
           write (1, buffer, strlen (buffer));
           id++;
@@ -570,6 +566,49 @@ stats_writer_thread (void *arg)
   return NULL;
 }
 
+void *
+monitor_udp_devices (void *arg)
+{
+  (void)arg;
+  while (!shutdown_flag)
+    {
+      sleep (1);
+      time_t now = time (NULL);
+      lock_udp_devices ();
+      for (int i = 0; i != MAX_DEVICE; i++)
+        {
+          if (devices_udp[i].is_connected && now - udp_last_receive[i] > 6)
+            {
+              char log_msg[100];
+              snprintf (log_msg, sizeof (log_msg), "TS %s not answering\n",
+                        devices_udp[i].dev_name);
+              logg (logfile, log_msg);
+              devices_udp[i].is_connected = 0;
+            }
+        }
+      unlock_udp_devices ();
+    }
+  return NULL;
+}
+
+void
+update_last_receive (struct sockaddr_in client)
+{
+  lock_udp_devices ();
+  for (int i = 0; i != MAX_DEVICE; i++)
+    {
+      if (devices_udp[i].is_connected
+          && memcmp (&devices_udp[i].client, &client,
+                     sizeof (struct sockaddr_in))
+                 == 0)
+        {
+          udp_last_receive[i] = time (NULL);
+          break;
+        }
+    }
+  unlock_udp_devices ();
+}
+
 int
 sendCCtoTcp (int fd, struct sockaddr_in client)
 {
@@ -601,7 +640,7 @@ sendCCtoUdp (struct sockaddr_in client)
   char *send_msg = command;
   if (is_enc)
     {
-      if (Encrypt (command, strlen (command), command_encr,
+      if (Decrypt (command, strlen (command), command_encr,
                    sizeof (command_encr)))
         {
           logg (logfile, "cannot send encr msg\n");
@@ -615,9 +654,6 @@ sendCCtoUdp (struct sockaddr_in client)
   memcpy (packet + sizeof (struct udphdr), send_msg, strlen (send_msg) + 1);
   return sendto (udp_socket, packet, packet_size, 0, &client, sizeof (client));
 }
-
-/* После отправки первому устройству происходил return, прерывающий цикл.
-Отключалось только первое подключенное устройство */
 
 void
 sendCCAllTcp ()
@@ -646,8 +682,6 @@ sendCCAllUdp ()
     }
   unlock_udp_devices ();
 }
-
-/*-----------Конец изменений-----------------*/
 
 int
 main (int argc, char *argv[])
@@ -691,11 +725,11 @@ main (int argc, char *argv[])
   if (fcntl (tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1)
     return -1;
   signal (SIGINT, sigHandle);
-  pthread_t tid_accepter_TCP, tid_handler_udp, stats_tid;
+  pthread_t tid_accepter_TCP, tid_handler_udp, stats_tid, tid_monitor;
   pthread_create (&tid_accepter_TCP, NULL, accepterTCP, NULL);
   pthread_create (&tid_handler_udp, NULL, getterPackets, NULL);
-  pthread_create (&stats_tid, NULL, stats_writer_thread,
-                  NULL); // Новый поток для статистики
+  pthread_create (&stats_tid, NULL, stats_writer_thread, NULL);
+  pthread_create (&tid_monitor, NULL, monitor_udp_devices, NULL);
 
   while (!shutdown_flag)
     {
@@ -738,7 +772,8 @@ main (int argc, char *argv[])
   pthread_cancel (tid_accepter_TCP);
   pthread_join (tid_accepter_TCP, NULL);
   pthread_join (tid_handler_udp, NULL);
-  pthread_join (stats_tid, NULL); // Ждем завершения потока статистики
+  pthread_join (stats_tid, NULL);
+  pthread_join (tid_monitor, NULL);
   close (udp_socket);
   return 0;
 }
@@ -866,6 +901,10 @@ connectionDevice (struct sockaddr_in client, device_type type, char *dev_name,
                   return -1;
                 }
             }
+          else if (proto == UDP)
+            {
+              udp_last_receive[i] = time (NULL);
+            }
           char log_msg[100];
           const char *type_str = (type == TS) ? "TS" : "LC";
           snprintf (log_msg, sizeof (log_msg), "connect device %s (%s)\n",
@@ -962,6 +1001,7 @@ getTemp (struct sockaddr_in client, char *temp)
               continue;
             }
           devices_udp[i].temperature = temperature;
+          udp_last_receive[i] = time (NULL);
 
           char log_msg[100];
           snprintf (log_msg, sizeof (log_msg),
@@ -971,7 +1011,7 @@ getTemp (struct sockaddr_in client, char *temp)
 
           if (temperature > 34.5) // температура отключения
             {
-              sendAllAccident ();
+              sendCCAllTcp ();
             }
 
           unlock_udp_devices ();
@@ -980,86 +1020,12 @@ getTemp (struct sockaddr_in client, char *temp)
     }
 
   /*если не найдено, создаем временную запись для логирования*/
-  char log_msg[100]
-      = "get temperature from %s: %.1f (device not registered)\n";
+  char log_msg[100];
+  snprintf (log_msg, sizeof (log_msg),
+            "get temperature from unregistered device: %.1f\n", temperature);
   logg (logfile, log_msg);
   unlock_udp_devices ();
   return -1;
-}
-void
-sendAllAccident ()
-{
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
-
-  lock_tcp_devices ();
-  for (int i = 0; i != MAX_DEVICE; i++)
-    {
-      if (!devices_tcp[i].is_connected)
-        continue;
-      sendAccidentToTcp (devices_tcp[i].tcp_fd, devices_tcp[i].client);
-      char rec_msg[MAX_PACKET_PAYLOAD_SIZE];
-      int size_rec_msg;
-      if ((size_rec_msg
-           = tcpRecv (devices_tcp[i].tcp_fd, rec_msg, sizeof (rec_msg),
-                      &l_addr, &devices_tcp[i].client))
-          < 0)
-        {
-          devices_tcp[i].is_connected = 0;
-          continue;
-        }
-      char msg_decr[MAX_PACKET_PAYLOAD_SIZE];
-      char *json = rec_msg;
-      if (is_enc)
-        {
-          if (Decrypt (rec_msg, size_rec_msg, msg_decr,
-                       MAX_PACKET_PAYLOAD_SIZE))
-            {
-              logg (logfile, "cannot decrypt msg\n");
-              continue;
-            }
-          json = msg_decr;
-        }
-      if (parse (json))
-        {
-          logg (logfile, "cannot parse geting info\n");
-          devices_tcp[i].is_connected = 0;
-          continue;
-        }
-      unlock_tcp_devices ();
-      if (jsonManager (json, devices_tcp[i].client, TCP))
-        {
-          devices_tcp[i].is_connected = 0;
-          continue;
-        }
-      lock_tcp_devices ();
-    }
-  unlock_tcp_devices ();
-}
-
-int
-sendAccidentToTcp (int fd, struct sockaddr_in client)
-{
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
-  char command[] = "{\"cmd\": \"accident\"}";
-  char command_encr[50];
-  char *send_msg = command;
-  if (is_enc)
-    {
-      if (Encrypt (command, strlen (command), command_encr,
-                   sizeof (command_encr)))
-        {
-          logg (logfile, "cannot send encr msg\n");
-          return -1;
-        }
-      send_msg = command_encr;
-    }
-  return tcpSend (fd, send_msg, strlen (send_msg), &l_addr, &client, EXIT);
 }
 
 int
@@ -1091,7 +1057,9 @@ getLight (struct sockaddr_in client, char *light)
         }
     }
   /*если не найдено, создаем временную запись для логирования*/
-  char log_msg[100] = "get light mask from %s: %d (device not registered)\n";
+  char log_msg[100];
+  snprintf (log_msg, sizeof (log_msg),
+            "get light mask from unregistered device: %d\n", light_mask);
   logg (logfile, log_msg);
   unlock_tcp_devices ();
   return -1;
@@ -1128,6 +1096,59 @@ jsonManager (char *json, struct sockaddr_in client, proto_type proto)
           return -1;
         }
 
+      if (strcmp (PING_MSG, buffer) == 0)
+        {
+          char dev_name[32];
+          if (jGetVal (json, "dev", dev_name) == 0)
+            {
+              if (unical_cli (client, proto) == 0)
+                {
+                  connectionDevice (client, type, dev_name, proto);
+                }
+            }
+          // Формируем ответ pong
+          char ans_json[64];
+          snprintf (ans_json, sizeof (ans_json),
+                    "{\"cmd\": \"%s\", \"type\": \"serv\"}", PONG_MSG);
+
+          char ans_enc[128];
+          char *send_msg = ans_json;
+
+          if (is_enc)
+            {
+              if (Encrypt (ans_json, strlen (ans_json), ans_enc,
+                           sizeof (ans_enc)))
+                {
+                  logg (logfile, "cannot encrypt pong msg\n");
+                  return -1;
+                }
+              send_msg = ans_enc;
+            }
+
+          // Отправляем pong обратно датчику
+          int packet_size = strlen (send_msg) + UDP_HDR_LEN;
+          char packet[MAX_PACKET_PAYLOAD_SIZE];
+          setDefaultUdp ((struct udphdr *)packet, packet_size,
+                         ntohs (client.sin_port));
+          memcpy (packet + sizeof (struct udphdr), send_msg,
+                  strlen (send_msg) + 1);
+
+          if (sendto (udp_socket, packet, packet_size, 0,
+                      (struct sockaddr *)&client, sizeof (client))
+              == -1)
+            {
+              logg (logfile, "failed to send pong\n");
+              return -1;
+            }
+
+          logg (logfile, "send pong to temperature sensor\n");
+          if (type == TS)
+            {
+              update_last_receive (client);
+            }
+          return 0;
+        }
+
       if (strcmp (C_MSG, buffer) == 0)
         {
           char dev_name[32];
@@ -1141,14 +1162,24 @@ jsonManager (char *json, struct sockaddr_in client, proto_type proto)
         {
           disconnectionDevice (client, proto);
         }
-      else if (strcmp (SEND_MSG, buffer) == 0)
+      else if (strcmp (SEND_MSG, buffer) == 0
+               || strcmp (RESEND_MSG, buffer) == 0)
         {
+          char dev_name[32];
+          if (jGetVal (json, "dev", dev_name) == 0)
+            {
+              if (unical_cli (client, proto) == 0)
+                {
+                  connectionDevice (client, type, dev_name, proto);
+                }
+            }
           char val[15];
           if (type == TS)
             {
               if (jGetVal (json, "val", val) == 0)
                 {
                   getTemp (client, val);
+                  update_last_receive (client);
                 }
             }
           else if (type == LC)

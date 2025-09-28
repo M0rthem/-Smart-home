@@ -5,6 +5,7 @@
 #include <netinet/udp.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,10 +94,9 @@ void
 build_json (char *buf, const char *cmd, double val)
 {
   char temp_str[16];
-  snprintf (temp_str, sizeof (temp_str), "%.1f", val);
-
-  if (strcmp (cmd, "send") == 0)
+  if (strcmp (cmd, "send") == 0 || strcmp (cmd, "resend") == 0)
     {
+      snprintf (temp_str, sizeof (temp_str), "%.1f", val);
       snprintf (
           buf, BUFFER_SIZE,
           "{\"type\": \"TS\", \"cmd\": \"%s\", \"dev\": \"%s\", \"val\": %s}",
@@ -182,6 +182,39 @@ send_disconnect ()
     }
 }
 
+void
+send_ping ()
+{
+  char json_buf[BUFFER_SIZE];
+  char buf_enc[BUFFER_SIZE];
+
+  snprintf (json_buf, sizeof (json_buf),
+            "{\"type\": \"TS\", \"cmd\": \"ping\", \"dev\": \"%s\"}",
+            device_name);
+
+  char *send_msg = json_buf;
+  size_t msg_len = strlen (json_buf);
+
+  if (is_enc)
+    {
+      if (Encrypt (json_buf, msg_len, buf_enc, sizeof (buf_enc)))
+        {
+          log_message ("cannot enc ping msg", 20);
+          return;
+        }
+      send_msg = buf_enc;
+      msg_len = strlen (buf_enc);
+    }
+
+  ssize_t sent = send_udp_packet (send_msg, msg_len, &server_addr);
+  if (sent >= 0)
+    {
+      log_message ("Ping sent to server", 18);
+    }
+}
+
+static volatile sig_atomic_t received_pong = 0;
+
 void *
 listener_thread (void *arg)
 {
@@ -192,6 +225,9 @@ listener_thread (void *arg)
 
   while (!shutdown_flag)
     {
+      struct timeval tv = { 1, 0 }; // Timeout for recvfrom
+      setsockopt (sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof (tv));
+
       ssize_t recv_len = recvfrom (sock, recv_buf, BUFFER_SIZE, 0,
                                    (struct sockaddr *)&from_addr, &from_len);
       if (recv_len <= 0)
@@ -199,7 +235,7 @@ listener_thread (void *arg)
 
       struct iphdr *iph = (struct iphdr *)recv_buf;
       size_t ip_header_len = iph->ihl * 4;
-      if ((size_t)recv_len < ip_header_len + sizeof (struct udphdr))
+      if (recv_len < ip_header_len + sizeof (struct udphdr))
         continue;
 
       struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
@@ -227,6 +263,13 @@ listener_thread (void *arg)
           log_message ("Received CC from server", 25);
           shutdown_flag = 1;
           break;
+        }
+
+      if (strstr (json, "\"cmd\": \"pong\""))
+        {
+          received_pong = 1;
+          log_message ("Received pong from server", 26);
+          continue;
         }
     }
 
@@ -415,7 +458,13 @@ main (int argc, char *argv[])
   pthread_create (&tid, NULL, listener_thread, NULL);
   pthread_detach (tid);
 
-  // --- Основной цикл ---
+  static double buffered_temps[10];
+  int buffer_count = 0;
+  int packet_counter = 0;
+  time_t last_pong_time = time (NULL);
+  bool server_available = true;
+
+  // Основной цикл
   while (!shutdown_flag)
     {
       double temp
@@ -424,29 +473,183 @@ main (int argc, char *argv[])
       struct timespec ts_delay = { 0, SEND_DELAY_MS };
       nanosleep (&ts_delay, NULL);
 
-      char json_buf[BUFFER_SIZE];
-      char buff_enc[BUFFER_SIZE];
-      build_json (json_buf, "send", temp);
-      log_message (json_buf, strlen (json_buf));
-
-      char *send_msg = json_buf;
-      if (is_enc)
+      packet_counter++;
+      if (packet_counter >= 5) // Пинг каждые 5 пакетов
         {
-          if (Encrypt (json_buf, strlen (json_buf), buff_enc,
-                       sizeof (buff_enc)))
+          received_pong = 0;
+          send_ping ();
+          time_t start = time (NULL);
+          while (difftime (time (NULL), start) < 1.0 && !received_pong
+                 && !shutdown_flag)
             {
-              log_message ("cannot enrypt msg", 18);
-              continue;
+              usleep (100000); // 0.1 сек
             }
-          send_msg = buff_enc;
+
+          if (received_pong)
+            {
+              server_available = true;
+              last_pong_time = time (NULL);
+            }
+          else
+            {
+              server_available = false;
+              if (difftime (time (NULL), last_pong_time) >= 10)
+                {
+                  log_message (
+                      "Server unreachable for 10 seconds, shutting down", 46);
+                  shutdown_flag = 1;
+                  break;
+                }
+            }
+          packet_counter = 0;
         }
 
-      ssize_t sent
-          = send_udp_packet (send_msg, strlen (send_msg), &server_addr);
-      if (sent < 0)
+      if (server_available)
         {
-          log_message ("Send failed, retrying", 18);
-          sleep (RETRY_DELAY);
+          // Сервер доступен, отправляем текущий пакет
+          char json_buf[BUFFER_SIZE];
+          char buff_enc[BUFFER_SIZE];
+          build_json (json_buf, "send", temp);
+          log_message (json_buf, strlen (json_buf));
+
+          char *send_msg = json_buf;
+          size_t msg_len = strlen (json_buf);
+          if (is_enc)
+            {
+              if (Encrypt (json_buf, msg_len, buff_enc, sizeof (buff_enc)))
+                {
+                  log_message ("cannot encrypt msg", 18);
+                  continue;
+                }
+              send_msg = buff_enc;
+              msg_len = strlen (buff_enc);
+            }
+
+          ssize_t sent = send_udp_packet (send_msg, msg_len, &server_addr);
+          if (sent < 0)
+            {
+              log_message ("Send failed, buffering packet", 28);
+              if (buffer_count < 10)
+                {
+                  buffered_temps[buffer_count++] = temp;
+                }
+              else
+                {
+                  log_message ("Buffer overflow, discarding packet", 34);
+                }
+            }
+
+          if (buffer_count > 0)
+            {
+              for (int i = 0; i < buffer_count; i++)
+                {
+                  build_json (json_buf, "resend", buffered_temps[i]);
+                  log_message (json_buf, strlen (json_buf));
+
+                  char *resend_msg = json_buf;
+                  size_t resend_len = strlen (json_buf);
+                  if (is_enc)
+                    {
+                      if (Encrypt (json_buf, resend_len, buff_enc,
+                                   sizeof (buff_enc)))
+                        {
+                          log_message ("cannot encrypt resend msg", 24);
+                          continue;
+                        }
+                      resend_msg = buff_enc;
+                      resend_len = strlen (buff_enc);
+                    }
+
+                  sent
+                      = send_udp_packet (resend_msg, resend_len, &server_addr);
+                  if (sent < 0)
+                    {
+                      log_message ("Resend failed", 13);
+                      // Оставляем пакет в буфере
+                      memmove (buffered_temps, buffered_temps + i,
+                               (buffer_count - i) * sizeof (double));
+                      buffer_count -= i;
+                      break;
+                    }
+                }
+              if (sent >= 0)
+                {
+                  buffer_count = 0; // Очищаем буфер после успешной отправки
+                }
+            }
+        }
+      else
+        {
+          // Сервер недоступен, буферизуем пакет
+          if (buffer_count < 10)
+            {
+              buffered_temps[buffer_count++] = temp;
+              char log_buf[50];
+              snprintf (log_buf, sizeof (log_buf),
+                        "Server unavailable, buffering temp %.1f", temp);
+              log_message (log_buf, strlen (log_buf));
+            }
+          else
+            {
+              log_message ("Buffer overflow, discarding packet", 34);
+            }
+
+          // Проверяем сервер каждые 2 пакета
+          if (buffer_count >= 2)
+            {
+              received_pong = 0;
+              send_ping ();
+              time_t start = time (NULL);
+              while (difftime (time (NULL), start) < 1.0 && !received_pong
+                     && !shutdown_flag)
+                {
+                  usleep (100000);
+                }
+
+              if (received_pong)
+                {
+                  server_available = true;
+                  last_pong_time = time (NULL);
+                  // Отправляем все буферизованные пакеты
+                  for (int i = 0; i < buffer_count; i++)
+                    {
+                      char json_buf[BUFFER_SIZE];
+                      char buff_enc[BUFFER_SIZE];
+                      build_json (json_buf, "resend", buffered_temps[i]);
+                      log_message (json_buf, strlen (json_buf));
+
+                      char *resend_msg = json_buf;
+                      size_t resend_len = strlen (json_buf);
+                      if (is_enc)
+                        {
+                          if (Encrypt (json_buf, resend_len, buff_enc,
+                                       sizeof (buff_enc)))
+                            {
+                              log_message ("cannot encrypt resend msg", 24);
+                              continue;
+                            }
+                          resend_msg = buff_enc;
+                          resend_len = strlen (buff_enc);
+                        }
+
+                      ssize_t sent = send_udp_packet (resend_msg, resend_len,
+                                                      &server_addr);
+                      if (sent < 0)
+                        {
+                          log_message ("Resend failed", 13);
+                          memmove (buffered_temps, buffered_temps + i,
+                                   (buffer_count - i) * sizeof (double));
+                          buffer_count -= i;
+                          break;
+                        }
+                    }
+                  if (send >= 0)
+                    {
+                      buffer_count
+                          = 0; // Очищаем буфер после успешной отправки
+                    }
+                }
+            }
         }
 
       sleep (1);

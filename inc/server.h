@@ -9,6 +9,9 @@
 #define LC_MSGS "LC"
 #define TS_MSGS "TS"
 #define SEND_MSG "send"
+#define RESEND_MSG "resend"
+#define PING_MSG "ping"
+#define PONG_MSG "pong"
 
 extern char SERVER_IP[13];
 
