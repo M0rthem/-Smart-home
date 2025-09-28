@@ -10,7 +10,6 @@ REQUEST.md
 PASS.txt
 .vscode/
 compile_commands.json
-.clang-format
 .cache/
 __pycache__
 statistic.info
