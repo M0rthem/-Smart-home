@@ -20,7 +20,7 @@ static int sock = -1;
 static struct sockaddr_in server_addr, bc_addr;
 static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
-int client_port = 0; // 0 - не указан порт, он будет рандомизирован
+int client_port = 0;  // 0 - не указан порт, он будет рандомизирован
 
 unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
                             in_addr_t dest_addr)
@@ -186,20 +186,17 @@ void *listener_thread(void *arg)
     {
         ssize_t recv_len = recvfrom(sock, recv_buf, BUFFER_SIZE, 0,
                                     (struct sockaddr *)&from_addr, &from_len);
-        if (recv_len <= 0)
-            continue;
+        if (recv_len <= 0) continue;
 
         struct iphdr *iph = (struct iphdr *)recv_buf;
         size_t ip_header_len = iph->ihl * 4;
-        if (recv_len < ip_header_len + sizeof(struct udphdr))
-            continue;
+        if ((size_t)recv_len < ip_header_len + sizeof(struct udphdr)) continue;
 
         struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
         char *payload = recv_buf + ip_header_len + sizeof(struct udphdr);
         size_t payload_len = recv_len - ip_header_len - sizeof(struct udphdr);
 
-        if (htons(udph->source) != SERVER_PORT)
-            continue;
+        if (htons(udph->source) != SERVER_PORT) continue;
 
         payload[payload_len] = '\0';
 
@@ -207,7 +204,8 @@ void *listener_thread(void *arg)
         char *json = payload;
         if (is_enc)
         {
-            if (Decrypt(payload, payload_len, decrypted, sizeof(decrypted)) == 0)
+            if (Decrypt(payload, payload_len, decrypted, sizeof(decrypted)) ==
+                0)
             {
                 json = decrypted;
             }
@@ -327,23 +325,23 @@ int main(int argc, char *argv[])
         {
             switch (opt)
             {
-            case 'n':
-                strncpy(device_name, optarg, strlen(optarg) + 1);
-                break;
-            case 'e':
-                is_enc = 1;
-                break;
-            case 'p':
-                client_port = atoi(optarg);
-                if (client_port < 1024 || client_port > 65535)
-                {
-                    log_message("Invalid port (must be 1024-65535)", 33);
-                    return 1;
-                }
-                break;
-            case '?':
-                log_message("неизвестная опция", 34);
-                break;
+                case 'n':
+                    strncpy(device_name, optarg, strlen(optarg) + 1);
+                    break;
+                case 'e':
+                    is_enc = 1;
+                    break;
+                case 'p':
+                    client_port = atoi(optarg);
+                    if (client_port < 1024 || client_port > 65535)
+                    {
+                        log_message("Invalid port (must be 1024-65535)", 33);
+                        return 1;
+                    }
+                    break;
+                case '?':
+                    log_message("неизвестная опция", 34);
+                    break;
             }
         }
     }

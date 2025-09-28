@@ -28,10 +28,10 @@
 #include "encrypt.h"
 #include "jparce.h"
 #include "packet.h"
+#include "ring_buffer.h"
 #include "serverUdps.h"
 #include "tcp.h"
 #include "temperature_sensor.h"
-#include "ring_buffer.h"
 
 #define MAX_PACKET_PAYLOAD_SIZE 1024
 
@@ -47,6 +47,9 @@ void unlock_tcp_devices() { pthread_mutex_unlock(&mutex_tcp); }
 
 static ring_buffer_t log_buffer;
 static int buffer_initialized = 0;
+
+void sendAllAccident();
+int sendAccidentToTcp(int fd, struct sockaddr_in client);
 
 void init_log_buffer(void)
 {
@@ -94,7 +97,8 @@ void sigHandle(int sig)
     sendCCAllTcp();
     sendCCAllUdp();
 
-    FILE *f = fopen("statistic.info", "w"); // отчищаем statistic.info при отключении
+    FILE *f =
+        fopen("statistic.info", "w");  // отчищаем statistic.info при отключении
     if (f)
     {
         fclose(f);
@@ -167,7 +171,7 @@ void *accepterTCP(void *arg)
         char dev_name[32];
         if (jGetVal(json, "dev", dev_name) != 0)
         {
-            continue; // Устройство должно иметь имя
+            continue;  // Устройство должно иметь имя
         }
         char cmd[30];
         if (jGetVal(json, "cmd", cmd))
@@ -248,8 +252,7 @@ int getLightId(int id, int numberLight, int is_on)
         }
         rec_msg = rec_msg_dec;
     }
-    if (jsonManager(rec_msg, target_client, TCP) == -1)
-        return -1;
+    if (jsonManager(rec_msg, target_client, TCP) == -1) return -1;
     return 0;
 }
 
@@ -297,7 +300,7 @@ void printTCPdevices()
         char buffer[256];
         if (devices_tcp[i].is_connected != 0)
         {
-            snprintf(buffer, sizeof(buffer), "id - %d, name - %s, mask - %d\n",
+            snprintf(buffer, sizeof(buffer), "id - %d, name - %s, mask - %u\n",
                      id, devices_tcp[i].dev_name, devices_tcp[i].light_mask);
             write(1, buffer, strlen(buffer));
             id++;
@@ -339,8 +342,7 @@ int getUdpPacket()
     struct iphdr *iph;
     char *payload;
     getPacketElements(packet, &iph, &udph, &payload);
-    if (ntohs(udph->dest) != SERVER_PORT)
-        return 1;
+    if (ntohs(udph->dest) != SERVER_PORT) return 1;
     client.sin_port = udph->source;
     int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
     payload[payload_len] = '\0';
@@ -383,8 +385,7 @@ int getTcpPacketDisconeccted(int tcp_socket_disconnecter)
     client.sin_port = tcph->source;
     if (ntohs(tcph->dest) != SERVER_PORT || !(tcph->th_flags & TH_FIN))
         return 1;
-    if (payload_len <= 0)
-        return 1;
+    if (payload_len <= 0) return 1;
     payload[payload_len] = '\0';
     char payload_decr[MAX_PACKET_PAYLOAD_SIZE];
     char *json = payload;
@@ -398,19 +399,13 @@ int getTcpPacketDisconeccted(int tcp_socket_disconnecter)
         }
         json = payload_decr;
     }
-    if (parse(json))
-        return -1;
+    if (parse(json)) return -1;
     char buffer[256];
-    if (jGetVal(json, "cmd", buffer))
-        return -1;
-    if (strcmp(buffer, "CC") != 0)
-        return -1;
-    if (jGetVal(json, "type", buffer))
-        return -1;
-    if (strcmp(buffer, "LC") != 0)
-        return -1;
-    if (disconnectionDevice(client, TCP))
-        return -1;
+    if (jGetVal(json, "cmd", buffer)) return -1;
+    if (strcmp(buffer, "CC") != 0) return -1;
+    if (jGetVal(json, "type", buffer)) return -1;
+    if (strcmp(buffer, "LC") != 0) return -1;
+    if (disconnectionDevice(client, TCP)) return -1;
     int tot_len = TCP_HLEN + IP_HLEN;
 
     struct packet_info_snd pinfo_s;
@@ -526,7 +521,7 @@ void *stats_writer_thread(void *arg)
 
         for (int i = 0; i < 50 && !shutdown_flag; i++) /*задержка 5 сек*/
         {
-            usleep(100000); // 100 ms
+            usleep(100000);  // 100 ms
         }
     }
     return NULL;
@@ -583,8 +578,7 @@ void sendCCAllTcp()
     lock_tcp_devices();
     for (int i = 0; i != MAX_DEVICE; i++)
     {
-        if (!devices_tcp[i].is_connected)
-            continue;
+        if (!devices_tcp[i].is_connected) continue;
         sendCCtoTcp(devices_tcp[i].tcp_fd, devices_tcp[i].client);
         devices_tcp[i].is_connected = 0;
     }
@@ -596,8 +590,7 @@ void sendCCAllUdp()
     lock_udp_devices();
     for (int i = 0; i != MAX_DEVICE; i++)
     {
-        if (!devices_udp[i].is_connected)
-            continue;
+        if (!devices_udp[i].is_connected) continue;
         sendCCtoUdp(devices_udp[i].client);
         devices_udp[i].is_connected = 0;
     }
@@ -615,18 +608,17 @@ int main(int argc, char *argv[])
     {
         switch (opt)
         {
-        case 'e':
-            is_enc = 1;
-            break;
-        case 'a':
-            if (inet_pton(AF_INET, optarg, &(sa.s_addr)) <= 0)
+            case 'e':
+                is_enc = 1;
+                break;
+            case 'a':
+                if (inet_pton(AF_INET, optarg, &(sa.s_addr)) <= 0) return -1;
+                strncpy(SERVER_IP, optarg, strlen(optarg));
+                a_flag_exist = 1;
+                break;
+            case '?':
+                logg(logfile, "inncorect arguments\n");
                 return -1;
-            strncpy(SERVER_IP, optarg, strlen(optarg));
-            a_flag_exist = 1;
-            break;
-        case '?':
-            logg(logfile, "inncorect arguments\n");
-            return -1;
         }
     }
     if (!a_flag_exist)
@@ -644,14 +636,13 @@ int main(int argc, char *argv[])
     int one = 1;
     setsockopt(tcp_socket_sender, IPPROTO_IP, IP_HDRINCL, &one, sizeof(one));
     int flags = fcntl(tcp_socket_sender, F_GETFL);
-    if (fcntl(tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1)
-        return -1;
+    if (fcntl(tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1) return -1;
     signal(SIGINT, sigHandle);
     pthread_t tid_accepter_TCP, tid_handler_udp, stats_tid;
     pthread_create(&tid_accepter_TCP, NULL, accepterTCP, NULL);
     pthread_create(&tid_handler_udp, NULL, getterPackets, NULL);
     pthread_create(&stats_tid, NULL, stats_writer_thread,
-                   NULL); // Новый поток для статистики
+                   NULL);  // Новый поток для статистики
 
     while (!shutdown_flag)
     {
@@ -664,37 +655,37 @@ int main(int argc, char *argv[])
         int choiсe = readFromCons();
         switch (choiсe)
         {
-        case 1:
-            write(1, "\n", 1);
-            printTCPdevices();
-            write(1, "\n", 1);
-            break;
-        case 2:
-            write(1, "\n", 1);
-            printUDPdevices();
-            write(1, "\n", 1);
-            break;
-        case 3:
-            write(1, "\n", 1);
-            printTCPdevices();
-            write(1, "choose id: ", 12);
-            int id = readFromCons();
-            write(1, "choose num light: ", 19);
-            int num = readFromCons();
-            write(1, "on - 1, off - 0: ", 18);
-            int is_on = readFromCons();
-            getLightId(id, num, is_on);
-            break;
-        case 4:
-            sigHandle(SIGINT);
-            break;
+            case 1:
+                write(1, "\n", 1);
+                printTCPdevices();
+                write(1, "\n", 1);
+                break;
+            case 2:
+                write(1, "\n", 1);
+                printUDPdevices();
+                write(1, "\n", 1);
+                break;
+            case 3:
+                write(1, "\n", 1);
+                printTCPdevices();
+                write(1, "choose id: ", 12);
+                int id = readFromCons();
+                write(1, "choose num light: ", 19);
+                int num = readFromCons();
+                write(1, "on - 1, off - 0: ", 18);
+                int is_on = readFromCons();
+                getLightId(id, num, is_on);
+                break;
+            case 4:
+                sigHandle(SIGINT);
+                break;
         }
     }
 
     pthread_cancel(tid_accepter_TCP);
     pthread_join(tid_accepter_TCP, NULL);
     pthread_join(tid_handler_udp, NULL);
-    pthread_join(stats_tid, NULL); // Ждем завершения потока статистики
+    pthread_join(stats_tid, NULL);  // Ждем завершения потока статистики
     close(udp_socket);
     return 0;
 }
@@ -856,7 +847,7 @@ int disconnectionDevice(struct sockaddr_in client, proto_type proto)
             0)
         {
             device_type type =
-                devices[i].type; // сохраняем тип устройства перед очисткой
+                devices[i].type;  // сохраняем тип устройства перед очисткой
             devices[i].is_connected = 0;
 
             char log_msg[100];
@@ -916,9 +907,9 @@ int getTemp(struct sockaddr_in client, char *temp)
                      temperature);
             logg(logfile, log_msg);
 
-            if (temperature > 34.5) // температура отключения
+            if (temperature > 34.5)  // температура отключения
             {
-                sendCCAllTcp();
+                sendAllAccident();
             }
 
             unlock_udp_devices();
@@ -932,6 +923,76 @@ int getTemp(struct sockaddr_in client, char *temp)
     logg(logfile, log_msg);
     unlock_udp_devices();
     return -1;
+}
+void sendAllAccident()
+{
+    struct sockaddr_in l_addr;
+    l_addr.sin_addr.s_addr = inet_addr(SERVER_IP);
+    l_addr.sin_port = htons(SERVER_PORT);
+    l_addr.sin_family = AF_INET;
+
+    lock_tcp_devices();
+    for (int i = 0; i != MAX_DEVICE; i++)
+    {
+        if (!devices_tcp[i].is_connected) continue;
+        sendAccidentToTcp(devices_tcp[i].tcp_fd, devices_tcp[i].client);
+        char rec_msg[MAX_PACKET_PAYLOAD_SIZE];
+        int size_rec_msg;
+        if (tcpRecv(devices_tcp[i].tcp_fd, rec_msg, sizeof(rec_msg), &l_addr,
+                    &devices_tcp[i].client, &size_rec_msg))
+        {
+            devices_tcp[i].is_connected = 0;
+            continue;
+        }
+        char msg_decr[MAX_PACKET_PAYLOAD_SIZE];
+        char *json = rec_msg;
+        if (is_enc)
+        {
+            if (Decrypt(rec_msg, size_rec_msg, msg_decr,
+                        MAX_PACKET_PAYLOAD_SIZE))
+            {
+                logg(logfile, "cannot decrypt msg\n");
+                continue;
+            }
+            json = msg_decr;
+        }
+        if (parse(json))
+        {
+            logg(logfile, "cannot parse geting info\n");
+            devices_tcp[i].is_connected = 0;
+            continue;
+        }
+        unlock_tcp_devices();
+        if (jsonManager(json, devices_tcp[i].client, TCP))
+        {
+            devices_tcp[i].is_connected = 0;
+            continue;
+        }
+        lock_tcp_devices();
+    }
+    unlock_tcp_devices();
+}
+
+int sendAccidentToTcp(int fd, struct sockaddr_in client)
+{
+    struct sockaddr_in l_addr;
+    l_addr.sin_addr.s_addr = inet_addr(SERVER_IP);
+    l_addr.sin_port = htons(SERVER_PORT);
+    l_addr.sin_family = AF_INET;
+    char command[] = "{\"cmd\": \"accident\"}";
+    char command_encr[50];
+    char *send_msg = command;
+    if (is_enc)
+    {
+        if (Encrypt(command, strlen(command), command_encr,
+                    sizeof(command_encr)))
+        {
+            logg(logfile, "cannot send encr msg\n");
+            return -1;
+        }
+        send_msg = command_encr;
+    }
+    return tcpSend(fd, send_msg, strlen(send_msg), &l_addr, &client, EXIT);
 }
 
 int getLight(struct sockaddr_in client, char *light)
@@ -1003,7 +1064,7 @@ int jsonManager(char *json, struct sockaddr_in client, proto_type proto)
             char dev_name[32];
             if (jGetVal(json, "dev", dev_name) != 0)
             {
-                return -1; // Устройство должно иметь имя
+                return -1;  // Устройство должно иметь имя
             }
             connectionDevice(client, type, dev_name, proto);
         }

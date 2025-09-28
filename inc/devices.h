@@ -14,8 +14,8 @@ typedef struct device
 {
     struct sockaddr_in client;
     device_type type;
-    float temperature; /*for temperature sensor*/
-    int light_mask;    /*for light controller*/
+    float temperature;       /*for temperature sensor*/
+    unsigned int light_mask; /*for light controller*/
     int tcp_fd;
     char is_connected;
     char dev_name[32]; /*device name*/
