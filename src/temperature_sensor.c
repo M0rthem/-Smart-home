@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <netinet/ip.h>
 #include <netinet/udp.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +22,6 @@ static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
 int client_port = 0; // 0 - не указан порт, он будет рандомизирован
 
-// Ввычисление контрольной суммыUDP
 unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
                             in_addr_t dest_addr)
 {
@@ -35,7 +35,6 @@ unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
         unsigned short length;
     } pseudo_header;
 
-    // Псевдозаголовок для расчета КС
     pseudo_header.src_addr = src_addr;
     pseudo_header.dest_addr = dest_addr;
     pseudo_header.zero = 0;
@@ -75,20 +74,19 @@ unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
     return (unsigned short)(~sum);
 }
 
-void sigint_handler(int sig) // обработчик Ctrl+C
+void sigint_handler(int sig)
 {
     (void)sig;
     shutdown_flag = 1;
 }
 
-void log_message(const char *msg, size_t len) // Логгер
+void log_message(const char *msg, size_t len)
 {
     write(STDERR_FILENO, msg, len);
     write(STDERR_FILENO, "\n", 1);
 }
 
-void build_json(char *buf, const char *cmd,
-                double val) // Формирование JSON-пакета
+void build_json(char *buf, const char *cmd, double val)
 {
     char temp_str[16];
     snprintf(temp_str, sizeof(temp_str), "%.1f", val);
@@ -111,31 +109,26 @@ void build_json(char *buf, const char *cmd,
 ssize_t send_udp_packet(const char *data, size_t data_len,
                         struct sockaddr_in *dest_addr)
 {
-    // Формирование полного UDP-пакета с заголовком
     char packet[BUFFER_SIZE];
     struct udphdr *udph = (struct udphdr *)packet;
 
-    // Заполнение UDP-заголовка
     udph->source = htons(client_port);
     udph->dest = htons(SERVER_PORT);
     udph->len = htons(sizeof(struct udphdr) + data_len);
     udph->check = 0;
 
-    // Копирование данных
     memcpy(packet + sizeof(struct udphdr), data, data_len);
 
-    // КС
     in_addr_t src_ip = INADDR_ANY;
     in_addr_t dst_ip = dest_addr->sin_addr.s_addr;
     udph->check =
         udp_checksum(packet, sizeof(struct udphdr) + data_len, src_ip, dst_ip);
 
-    // Отправка
     return sendto(sock, packet, sizeof(struct udphdr) + data_len, 0,
                   (struct sockaddr *)dest_addr, sizeof(*dest_addr));
 }
 
-void send_connect() // Функция для подключения
+void send_connect()
 {
     char json_buf[BUFFER_SIZE];
     char buf_enc[BUFFER_SIZE];
@@ -182,6 +175,55 @@ void send_disconnect()
     }
 }
 
+void *listener_thread(void *arg)
+{
+    (void)arg;
+    char recv_buf[BUFFER_SIZE];
+    struct sockaddr_in from_addr;
+    socklen_t from_len = sizeof(from_addr);
+
+    while (!shutdown_flag)
+    {
+        ssize_t recv_len = recvfrom(sock, recv_buf, BUFFER_SIZE, 0,
+                                    (struct sockaddr *)&from_addr, &from_len);
+        if (recv_len <= 0)
+            continue;
+
+        struct iphdr *iph = (struct iphdr *)recv_buf;
+        size_t ip_header_len = iph->ihl * 4;
+        if (recv_len < ip_header_len + sizeof(struct udphdr))
+            continue;
+
+        struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
+        char *payload = recv_buf + ip_header_len + sizeof(struct udphdr);
+        size_t payload_len = recv_len - ip_header_len - sizeof(struct udphdr);
+
+        if (htons(udph->source) != SERVER_PORT)
+            continue;
+
+        payload[payload_len] = '\0';
+
+        char decrypted[BUFFER_SIZE];
+        char *json = payload;
+        if (is_enc)
+        {
+            if (Decrypt(payload, payload_len, decrypted, sizeof(decrypted)) == 0)
+            {
+                json = decrypted;
+            }
+        }
+
+        if (strstr(json, "\"cmd\": \"CC\""))
+        {
+            log_message("Received CC from server", 25);
+            shutdown_flag = 1;
+            break;
+        }
+    }
+
+    return NULL;
+}
+
 int find_server()
 {
     char who_server[] = "{\"ask\": \"WHO S\"}";
@@ -199,6 +241,7 @@ int find_server()
         msg_for_send = encrypted_who_server;
     }
     int len_msg = strlen(msg_for_send);
+
     while (retries < 5 && !shutdown_flag)
     {
         ssize_t sent = send_udp_packet(msg_for_send, len_msg, &bc_addr);
@@ -211,7 +254,6 @@ int find_server()
         }
         log_message(who_server, strlen(who_server));
 
-        // Ожидание ответа от сервера
         char recv_buf[BUFFER_SIZE];
         struct sockaddr_in from_addr;
         socklen_t from_len = sizeof(from_addr);
@@ -224,13 +266,12 @@ int find_server()
 
         if (recv_len > 0)
         {
-            // Парсинг полученого пакета БЕЗ IP HEADER-A
             struct iphdr *iph = (struct iphdr *)recv_buf;
             size_t ip_header_len = iph->ihl * 4;
 
             if (ip_header_len + sizeof(struct udphdr) > (size_t)recv_len)
             {
-                continue; // Невалидный пакет
+                continue;
             }
 
             struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
@@ -277,13 +318,12 @@ int find_server()
 
 int main(int argc, char *argv[])
 {
-    srand(time(NULL) + getpid()); // Seed для рандома, с учётом PID для
-                                  // уникальности между процессами
+    srand(time(NULL) + getpid());
 
     if (argc > 1)
     {
         int opt;
-        while ((opt = getopt(argc, argv, "n:ep:")) != -1) // Добавили :p
+        while ((opt = getopt(argc, argv, "n:ep:")) != -1)
         {
             switch (opt)
             {
@@ -296,7 +336,7 @@ int main(int argc, char *argv[])
             case 'p':
                 client_port = atoi(optarg);
                 if (client_port < 1024 || client_port > 65535)
-                { // Валидация
+                {
                     log_message("Invalid port (must be 1024-65535)", 33);
                     return 1;
                 }
@@ -308,7 +348,6 @@ int main(int argc, char *argv[])
         }
     }
 
-    // Если порт не указан, выбрать случайно
     if (client_port == 0)
     {
         client_port = 1025 + rand() % (65535 - 1025 + 1);
@@ -320,7 +359,6 @@ int main(int argc, char *argv[])
 
     signal(SIGINT, sigint_handler);
 
-    // UDP RAW
     sock = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
     if (sock < 0)
     {
@@ -328,11 +366,10 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // BIND
     struct sockaddr_in client_addr;
     memset(&client_addr, 0, sizeof(client_addr));
     client_addr.sin_family = AF_INET;
-    client_addr.sin_port = htons(client_port); // Используем переменную
+    client_addr.sin_port = htons(client_port);
     client_addr.sin_addr.s_addr = INADDR_ANY;
 
     if (bind(sock, (struct sockaddr *)&client_addr, sizeof(client_addr)) < 0)
@@ -342,7 +379,6 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // BROADCAST SET
     int broadcast = 1;
     setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast));
 
@@ -351,7 +387,6 @@ int main(int argc, char *argv[])
     bc_addr.sin_port = htons(SERVER_PORT);
     inet_pton(AF_INET, BROADCAST_ADDR, &bc_addr.sin_addr);
 
-    // Поиск сервера
     while (find_server() < 0 && !shutdown_flag)
     {
         sleep(RETRY_DELAY);
@@ -365,21 +400,24 @@ int main(int argc, char *argv[])
 
     send_connect();
 
-    // --- ОСНОВНОЙ ЦИКЛ ---
+    pthread_t tid;
+    pthread_create(&tid, NULL, listener_thread, NULL);
+    pthread_detach(tid);
+
+    // --- Основной цикл ---
     while (!shutdown_flag)
     {
         double temp =
             TEMP_MIN + (double)rand() / RAND_MAX * (TEMP_MAX - TEMP_MIN);
 
-        // Эмуляция АЦП
         struct timespec ts_delay = {0, SEND_DELAY_MS};
         nanosleep(&ts_delay, NULL);
 
-        // Формирование и отправка пакета
         char json_buf[BUFFER_SIZE];
         char buff_enc[BUFFER_SIZE];
         build_json(json_buf, "send", temp);
         log_message(json_buf, strlen(json_buf));
+
         char *send_msg = json_buf;
         if (is_enc)
         {
@@ -390,6 +428,7 @@ int main(int argc, char *argv[])
             }
             send_msg = buff_enc;
         }
+
         ssize_t sent =
             send_udp_packet(send_msg, strlen(send_msg), &server_addr);
         if (sent < 0)
@@ -398,7 +437,6 @@ int main(int argc, char *argv[])
             sleep(RETRY_DELAY);
         }
 
-        // Задержка между пакетами
         sleep(1);
     }
 
