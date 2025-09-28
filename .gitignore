@@ -1,6 +1,7 @@
 bin/*
 obj/*
 log/*
+!log/statistic.info
 lib/*
 *.png
 *.pdf
