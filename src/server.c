@@ -93,6 +93,12 @@ void sigHandle(int sig)
     shutdown_flag = 1;
     sendCCAllTcp();
     sendCCAllUdp();
+
+    FILE *f = fopen("statistic.info", "w"); // отчищаем statistic.info при отключении
+    if (f)
+    {
+        fclose(f);
+    }
 }
 
 void *accepterTCP(void *arg)
