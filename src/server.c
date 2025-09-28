@@ -569,6 +569,9 @@ int sendCCtoUdp(struct sockaddr_in client)
     return sendto(udp_socket, packet, packet_size, 0, &client, sizeof(client));
 }
 
+/* После отправки первому устройству происходил return, прерывающий цикл.
+Отключалось только первое подключенное устройство */
+
 void sendCCAllTcp()
 {
     lock_tcp_devices();
@@ -578,8 +581,6 @@ void sendCCAllTcp()
             continue;
         sendCCtoTcp(devices_tcp[i].tcp_fd, devices_tcp[i].client);
         devices_tcp[i].is_connected = 0;
-        unlock_tcp_devices();
-        return;
     }
     unlock_tcp_devices();
 }
@@ -593,11 +594,11 @@ void sendCCAllUdp()
             continue;
         sendCCtoUdp(devices_udp[i].client);
         devices_udp[i].is_connected = 0;
-        unlock_udp_devices();
-        return;
     }
     unlock_udp_devices();
 }
+
+/*-----------Конец изменений-----------------*/
 
 int main(int argc, char *argv[])
 {
