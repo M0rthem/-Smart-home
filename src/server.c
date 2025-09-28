@@ -916,7 +916,7 @@ int getTemp(struct sockaddr_in client, char *temp)
                      temperature);
             logg(logfile, log_msg);
 
-            if (temperature > 29.5)
+            if (temperature > 34.5) // температура отключения
             {
                 sendCCAllTcp();
             }

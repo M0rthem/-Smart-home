@@ -1,8 +1,8 @@
 #ifndef TEMPERATURE_SENSOR_H
 #define TEMPERATURE_SENSOR_H
 
-#define TEMP_MIN 20.0
-#define TEMP_MAX 30.0
+#define TEMP_MIN 18.0
+#define TEMP_MAX 35.0 // изменено в связи с частыми отключениями
 #define SEND_DELAY_MS 500000
 #define RETRY_DELAY 2
 #define LOG_FILE "log/temperature_sensor.log"
