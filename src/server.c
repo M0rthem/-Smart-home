@@ -65,6 +65,9 @@ unlock_tcp_devices ()
 static ring_buffer_t log_buffer;
 static int buffer_initialized = 0;
 
+void sendAllAccident ();
+int sendAccidentToTcp (int fd, struct sockaddr_in client);
+
 void
 init_log_buffer (void)
 {
@@ -160,8 +163,9 @@ accepterTCP (void *arg)
         }
       char buff[MAX_PACKET_PAYLOAD_SIZE];
       int size_buff;
-      if (tcpRecv (tcp_socket_accepter, buff, sizeof (buff), &laddr, &cli,
-                   &size_buff))
+      if ((size_buff
+           = tcpRecv (tcp_socket_accepter, buff, sizeof (buff), &laddr, &cli))
+          < 0)
         {
           continue;
         }
@@ -258,8 +262,9 @@ getLightId (int id, int numberLight, int is_on)
       return -1;
     }
   int buf_len;
-  if (tcpRecv (target_fd, json, sizeof (json), &l_addr, &target_client,
-               &buf_len))
+  if ((buf_len
+       = tcpRecv (target_fd, json, sizeof (json), &l_addr, &target_client))
+      < 0)
     return -1;
   char rec_msg_dec[MAX_JSON_SIZE];
   char *rec_msg = json;
@@ -323,7 +328,7 @@ printTCPdevices ()
       char buffer[256];
       if (devices_tcp[i].is_connected != 0)
         {
-          snprintf (buffer, sizeof (buffer), "id - %d, name - %s, mask - %d\n",
+          snprintf (buffer, sizeof (buffer), "id - %d, name - %s, mask - %u\n",
                     id, devices_tcp[i].dev_name, devices_tcp[i].light_mask);
           write (1, buffer, strlen (buffer));
           id++;
@@ -640,7 +645,7 @@ sendCCtoUdp (struct sockaddr_in client)
   char *send_msg = command;
   if (is_enc)
     {
-      if (Decrypt (command, strlen (command), command_encr,
+      if (Encrypt (command, strlen (command), command_encr,
                    sizeof (command_encr)))
         {
           logg (logfile, "cannot send encr msg\n");
@@ -654,6 +659,9 @@ sendCCtoUdp (struct sockaddr_in client)
   memcpy (packet + sizeof (struct udphdr), send_msg, strlen (send_msg) + 1);
   return sendto (udp_socket, packet, packet_size, 0, &client, sizeof (client));
 }
+
+/* После отправки первому устройству происходил return, прерывающий цикл.
+Отключалось только первое подключенное устройство */
 
 void
 sendCCAllTcp ()
@@ -682,6 +690,8 @@ sendCCAllUdp ()
     }
   unlock_udp_devices ();
 }
+
+/*-----------Конец изменений-----------------*/
 
 int
 main (int argc, char *argv[])
@@ -901,10 +911,6 @@ connectionDevice (struct sockaddr_in client, device_type type, char *dev_name,
                   return -1;
                 }
             }
-          else if (proto == UDP)
-            {
-              udp_last_receive[i] = time (NULL);
-            }
           char log_msg[100];
           const char *type_str = (type == TS) ? "TS" : "LC";
           snprintf (log_msg, sizeof (log_msg), "connect device %s (%s)\n",
@@ -1028,6 +1034,82 @@ getTemp (struct sockaddr_in client, char *temp)
   return -1;
 }
 
+void
+sendAllAccident ()
+{
+  struct sockaddr_in l_addr;
+  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
+  l_addr.sin_port = htons (SERVER_PORT);
+  l_addr.sin_family = AF_INET;
+
+  lock_tcp_devices ();
+  for (int i = 0; i != MAX_DEVICE; i++)
+    {
+      if (!devices_tcp[i].is_connected)
+        continue;
+      sendAccidentToTcp (devices_tcp[i].tcp_fd, devices_tcp[i].client);
+      char rec_msg[MAX_PACKET_PAYLOAD_SIZE];
+      int size_rec_msg;
+      if ((size_rec_msg
+           = tcpRecv (devices_tcp[i].tcp_fd, rec_msg, sizeof (rec_msg),
+                      &l_addr, &devices_tcp[i].client))
+          < 0)
+        {
+          devices_tcp[i].is_connected = 0;
+          continue;
+        }
+      char msg_decr[MAX_PACKET_PAYLOAD_SIZE];
+      char *json = rec_msg;
+      if (is_enc)
+        {
+          if (Decrypt (rec_msg, size_rec_msg, msg_decr,
+                       MAX_PACKET_PAYLOAD_SIZE))
+            {
+              logg (logfile, "cannot decrypt msg\n");
+              continue;
+            }
+          json = msg_decr;
+        }
+      if (parse (json))
+        {
+          logg (logfile, "cannot parse geting info\n");
+          devices_tcp[i].is_connected = 0;
+          continue;
+        }
+      unlock_tcp_devices ();
+      if (jsonManager (json, devices_tcp[i].client, TCP))
+        {
+          devices_tcp[i].is_connected = 0;
+          continue;
+        }
+      lock_tcp_devices ();
+    }
+  unlock_tcp_devices ();
+}
+
+int
+sendAccidentToTcp (int fd, struct sockaddr_in client)
+{
+  struct sockaddr_in l_addr;
+  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
+  l_addr.sin_port = htons (SERVER_PORT);
+  l_addr.sin_family = AF_INET;
+  char command[] = "{\"cmd\": \"accident\"}";
+  char command_encr[50];
+  char *send_msg = command;
+  if (is_enc)
+    {
+      if (Encrypt (command, strlen (command), command_encr,
+                   sizeof (command_encr)))
+        {
+          logg (logfile, "cannot send encr msg\n");
+          return -1;
+        }
+      send_msg = command_encr;
+    }
+  return tcpSend (fd, send_msg, strlen (send_msg), &l_addr, &client, EXIT);
+}
+
 int
 getLight (struct sockaddr_in client, char *light)
 {
@@ -1057,9 +1139,7 @@ getLight (struct sockaddr_in client, char *light)
         }
     }
   /*если не найдено, создаем временную запись для логирования*/
-  char log_msg[100];
-  snprintf (log_msg, sizeof (log_msg),
-            "get light mask from unregistered device: %d\n", light_mask);
+  char log_msg[100] = "get light mask from %s: %d (device not registered)\n";
   logg (logfile, log_msg);
   unlock_tcp_devices ();
   return -1;
