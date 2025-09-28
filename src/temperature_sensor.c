@@ -16,11 +16,10 @@
 #include "encrypt.h"
 
 static int sock = -1;
-static int log_fd = -1;
 static struct sockaddr_in server_addr, bc_addr;
 static volatile sig_atomic_t shutdown_flag = 0;
 static char device_name[32] = "temp1";
-int client_port = 0;  // 0 - не указан порт, он будет рандомизирован
+int client_port = 0; // 0 - не указан порт, он будет рандомизирован
 
 // Ввычисление контрольной суммыUDP
 unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
@@ -76,23 +75,20 @@ unsigned short udp_checksum(const char *buf, size_t len, in_addr_t src_addr,
     return (unsigned short)(~sum);
 }
 
-void sigint_handler(int sig)  // обработчик Ctrl+C
+void sigint_handler(int sig) // обработчик Ctrl+C
 {
     (void)sig;
     shutdown_flag = 1;
 }
 
-void log_message(const char *msg, size_t len)  // Логгер
+void log_message(const char *msg, size_t len) // Логгер
 {
-    if (log_fd != -1 && len > 0)
-    {
-        write(log_fd, msg, len);
-        write(log_fd, "\n", 1);
-    }
+    write(STDERR_FILENO, msg, len);
+    write(STDERR_FILENO, "\n", 1);
 }
 
 void build_json(char *buf, const char *cmd,
-                double val)  // Формирование JSON-пакета
+                double val) // Формирование JSON-пакета
 {
     char temp_str[16];
     snprintf(temp_str, sizeof(temp_str), "%.1f", val);
@@ -139,7 +135,7 @@ ssize_t send_udp_packet(const char *data, size_t data_len,
                   (struct sockaddr *)dest_addr, sizeof(*dest_addr));
 }
 
-void send_connect()  // Функция для подключения
+void send_connect() // Функция для подключения
 {
     char json_buf[BUFFER_SIZE];
     char buf_enc[BUFFER_SIZE];
@@ -185,27 +181,6 @@ void send_disconnect()
         log_message("Sent disconnect", 14);
     }
 }
-
-/*
-void send_disconnect()  // Функция для отключения
-{
-    char json_buf[BUFFER_SIZE];
-    build_json(json_buf, "CC", 0.0);
-    char buff_enc[BUFFER_SIZE];
-    if (Encrypt(json_buf, strlen(json_buf), buff_enc, sizeof(buff_enc)))
-    {
-        log_message("cannot encrypt msg", 19);
-        return;
-    }
-    ssize_t sent = send_udp_packet(buff_enc, strlen(buff_enc), &server_addr);
-    if (sent >= 0)
-    {
-        log_message(json_buf, strlen(json_buf));
-        log_message("Sent disconnect", 14);
-    }
-}
-
-*/
 
 int find_server()
 {
@@ -255,7 +230,7 @@ int find_server()
 
             if (ip_header_len + sizeof(struct udphdr) > (size_t)recv_len)
             {
-                continue;  // Невалидный пакет
+                continue; // Невалидный пакет
             }
 
             struct udphdr *udph = (struct udphdr *)(recv_buf + ip_header_len);
@@ -302,51 +277,46 @@ int find_server()
 
 int main(int argc, char *argv[])
 {
-    srand(time(NULL) + getpid());  // Seed для рандома, с учётом PID для
-                                   // уникальности между процессами
+    srand(time(NULL) + getpid()); // Seed для рандома, с учётом PID для
+                                  // уникальности между процессами
 
     if (argc > 1)
     {
         int opt;
-        while ((opt = getopt(argc, argv, "n:ep:")) != -1)  // Добавили :p
+        while ((opt = getopt(argc, argv, "n:ep:")) != -1) // Добавили :p
         {
             switch (opt)
             {
-                case 'n':
-                    strncpy(device_name, optarg, strlen(optarg) + 1);
-                    break;
-                case 'e':
-                    is_enc = 1;
-                    break;
-                case 'p':
-                    client_port = atoi(optarg);
-                    if (client_port < 1024 || client_port > 65535)
-                    {  // Валидация
-                        log_message("Invalid port (must be 1024-65535)", 33);
-                        return 1;
-                    }
-                    break;
-                case '?':
-                    log_message("неизвестная опция", 34);
-                    break;
+            case 'n':
+                strncpy(device_name, optarg, strlen(optarg) + 1);
+                break;
+            case 'e':
+                is_enc = 1;
+                break;
+            case 'p':
+                client_port = atoi(optarg);
+                if (client_port < 1024 || client_port > 65535)
+                { // Валидация
+                    log_message("Invalid port (must be 1024-65535)", 33);
+                    return 1;
+                }
+                break;
+            case '?':
+                log_message("неизвестная опция", 34);
+                break;
             }
         }
     }
 
-    // Если порт не указан, выбрать случайно (1025-65535)
+    // Если порт не указан, выбрать случайно
     if (client_port == 0)
     {
         client_port = 1025 + rand() % (65535 - 1025 + 1);
     }
 
-    // Лог порта для отладки
     char port_log[50];
     snprintf(port_log, sizeof(port_log), "Using client port: %d", client_port);
-    // Откроем лог после, но для простоты можно вывести в stderr если нужно
-
-    log_fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (log_fd < 0) return 1;
-    log_message(port_log, strlen(port_log));  // Запишем порт в лог
+    log_message(port_log, strlen(port_log));
 
     signal(SIGINT, sigint_handler);
 
@@ -355,7 +325,6 @@ int main(int argc, char *argv[])
     if (sock < 0)
     {
         log_message("Raw socket creation failed (need root?)", 33);
-        close(log_fd);
         return 1;
     }
 
@@ -363,14 +332,13 @@ int main(int argc, char *argv[])
     struct sockaddr_in client_addr;
     memset(&client_addr, 0, sizeof(client_addr));
     client_addr.sin_family = AF_INET;
-    client_addr.sin_port = htons(client_port);  // Используем переменную
+    client_addr.sin_port = htons(client_port); // Используем переменную
     client_addr.sin_addr.s_addr = INADDR_ANY;
 
     if (bind(sock, (struct sockaddr *)&client_addr, sizeof(client_addr)) < 0)
     {
         log_message("Bind failed", 10);
         close(sock);
-        close(log_fd);
         return 1;
     }
 
@@ -392,7 +360,6 @@ int main(int argc, char *argv[])
     if (shutdown_flag)
     {
         close(sock);
-        close(log_fd);
         return 0;
     }
 
@@ -437,6 +404,5 @@ int main(int argc, char *argv[])
 
     send_disconnect();
     close(sock);
-    close(log_fd);
     return 0;
 }

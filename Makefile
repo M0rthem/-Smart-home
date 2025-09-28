@@ -5,11 +5,11 @@ LIB = ./lib
 INC = ./inc
 BIN = ./bin
 
-CFLAGS = -Wall -Werror -Wextra -std=c17
+CFLAGS = -Wall -Werror -std=c17
 INCLUDE = -I $(INC) -L .
 
 SRC_ALL = $(wildcard $(SRC)/*.c)
-OBJ_ALL = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRC))
+OBJ_ALL = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRC_ALL))
 
 SRCS_SERVER = $(wildcard $(SRC)/server*.c)   
 OBJ_SERVER = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_SERVER)) 
