@@ -556,7 +556,7 @@ int sendCCtoUdp(struct sockaddr_in client)
     char *send_msg = command;
     if (is_enc)
     {
-        if (Decrypt(command, strlen(command), command_encr,
+        if (Encrypt(command, strlen(command), command_encr,
                     sizeof(command_encr)))
         {
             logg(logfile, "cannot send encr msg\n");
