@@ -4,7 +4,9 @@
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <netinet/tcp.h>
@@ -118,7 +120,7 @@ sigHandle (int sig)
   sendCCAllTcp ();
   sendCCAllUdp ();
 
-  FILE *f = fopen ("statistic.info",
+  FILE *f = fopen ("log/statistic.info",
                    "w"); // отчищаем statistic.info при отключении
   if (f)
     {
@@ -532,7 +534,7 @@ stats_writer_thread (void *arg)
       lock_udp_devices ();
       lock_tcp_devices ();
 
-      FILE *f = fopen ("statistic.info", "w");
+      FILE *f = fopen ("log/statistic.info", "w");
       if (f)
         {
           for (int i = 0; i != MAX_DEVICE; i++)
@@ -544,7 +546,7 @@ stats_writer_thread (void *arg)
                 }
               if (devices_tcp[i].is_connected)
                 {
-                  fprintf (f, "LC %s %d\n", devices_tcp[i].dev_name,
+                  fprintf (f, "LC %s %u\n", devices_tcp[i].dev_name,
                            devices_tcp[i].light_mask);
                 }
             }
@@ -1015,7 +1017,7 @@ getTemp (struct sockaddr_in client, char *temp)
                     temperature);
           logg (logfile, log_msg);
 
-          if (temperature > 34.5) // температура отключения
+          if (temperature > 34.0) // температура отключения
             {
               sendCCAllTcp ();
             }
@@ -1113,13 +1115,23 @@ sendAccidentToTcp (int fd, struct sockaddr_in client)
 int
 getLight (struct sockaddr_in client, char *light)
 {
-  int32_t light_mask;
-  light_mask = atoi (light);
+  uint32_t light_mask;
+  errno = 0;
+  char *endptr = NULL;
+  unsigned long tmp = strtoul (light, &endptr, 10);
+  if (endptr == light || *endptr != '\0' || errno != 0 || tmp > UINT32_MAX)
+    {
+      char log_msg[128];
+      snprintf (log_msg, sizeof (log_msg),
+                "getLight: invalid new_state value from client: %s\n", light);
+      logg (logfile, log_msg);
+      return -1;
+    }
+  light_mask = (uint32_t)tmp;
 
   lock_tcp_devices ();
-  /*поиск устройства*/
+  /* поиск устройства */
   for (int i = 0; i != MAX_DEVICE; i++)
-
     {
       if (memcmp (&devices_tcp[i].client, &client, sizeof (struct sockaddr_in))
           == 0)
@@ -1128,18 +1140,22 @@ getLight (struct sockaddr_in client, char *light)
             {
               continue;
             }
+          /* devices_tcp[i].light_mask должен быть uint32_t */
           devices_tcp[i].light_mask = light_mask;
 
           char log_msg[100];
-          snprintf (log_msg, sizeof (log_msg), "get light mask from %s: %d\n",
+          snprintf (log_msg, sizeof (log_msg), "get light mask from %s: %u\n",
                     devices_tcp[i].dev_name, light_mask);
           logg (logfile, log_msg);
           unlock_tcp_devices ();
           return 0;
         }
     }
+
   /*если не найдено, создаем временную запись для логирования*/
-  char log_msg[100] = "get light mask from %s: %d (device not registered)\n";
+  char log_msg[128];
+  snprintf (log_msg, sizeof (log_msg),
+            "get light mask from unregistered device: %u\n", light_mask);
   logg (logfile, log_msg);
   unlock_tcp_devices ();
   return -1;

@@ -12,4 +12,3 @@ PASS.txt
 compile_commands.json
 .cache/
 __pycache__
-statistic.info
