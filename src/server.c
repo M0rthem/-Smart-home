@@ -42,6 +42,7 @@ device_t devices_tcp[MAX_DEVICE] = { 0 };
 time_t udp_last_receive[MAX_DEVICE] = { 0 };
 pthread_mutex_t mutex_udp = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t mutex_tcp = PTHREAD_MUTEX_INITIALIZER;
+
 void
 lock_udp_devices ()
 {
@@ -66,9 +67,6 @@ unlock_tcp_devices ()
 
 static ring_buffer_t log_buffer;
 static int buffer_initialized = 0;
-
-void sendAllAccident ();
-int sendAccidentToTcp (int fd, struct sockaddr_in client);
 
 void
 init_log_buffer (void)
@@ -115,10 +113,25 @@ void
 sigHandle (int sig)
 {
   (void)sig;
-  write (1, "\n", 1);
   shutdown_flag = 1;
-  sendCCAllTcp ();
-  sendCCAllUdp ();
+}
+
+/*Закрывает все сокеты ждет завершения потоков, очищает файл статистики*/
+void
+closeServer ()
+{
+  disconnectAllTcp ();
+  disconnectAllUdp ();
+
+  close (udp_socket);
+  close (tcp_socket_sender);
+
+  pthread_cancel (
+      tid_accepter_TCP); /*т.к функция accept занимает некоторый timeout*/
+  pthread_join (tid_accepter_TCP, NULL);
+  pthread_join (tid_handler_udp, NULL);
+  pthread_join (stats_tid, NULL);
+  pthread_join (tid_monitor, NULL);
 
   FILE *f = fopen ("log/statistic.info",
                    "w"); // отчищаем statistic.info при отключении
@@ -126,24 +139,21 @@ sigHandle (int sig)
     {
       fclose (f);
     }
+  write (1, "\n", 1);
 }
 
+/*обработчик всех входящих tcp соединений*/
 void *
 accepterTCP (void *arg)
 {
   (void)arg;
   int tcp_socket_accepter = socket (AF_INET, SOCK_RAW, IPPROTO_TCP);
-  int tcp_socket_deconnecter = socket (AF_INET, SOCK_RAW, IPPROTO_TCP);
-  if (tcp_socket_accepter == -1 || tcp_socket_deconnecter == -1)
+  if (tcp_socket_accepter == -1)
     {
       exit (EXIT_FAILURE);
     }
   int one = 1;
   setsockopt (tcp_socket_accepter, IPPROTO_IP, IP_HDRINCL, &one, sizeof (one));
-  struct sockaddr_in laddr;
-  laddr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  laddr.sin_port = htons (SERVER_PORT);
-  laddr.sin_family = AF_INET;
   struct sockaddr_in cli;
 
   struct pollfd fd[1];
@@ -156,17 +166,14 @@ accepterTCP (void *arg)
         {
           continue;
         }
-      for (int i = 0; i != 2; i++)
-        {
-        }
-      if (tcpAccept (tcp_socket_accepter, &laddr, &cli))
+      if (tcpAccept (tcp_socket_accepter, &l_addr, &cli))
         {
           continue;
         }
       char buff[MAX_PACKET_PAYLOAD_SIZE];
       int size_buff;
       if ((size_buff
-           = tcpRecv (tcp_socket_accepter, buff, sizeof (buff), &laddr, &cli))
+           = tcpRecv (tcp_socket_accepter, buff, sizeof (buff), &l_addr, &cli))
           < 0)
         {
           continue;
@@ -212,6 +219,66 @@ accepterTCP (void *arg)
   return NULL;
 }
 
+/*
+функция принимает в себя 2 указателя:
+1. Нультерминированная строка
+2. Массив в который должна поместиться зашифрованная строка в случае шифрования
+
+Функция выбирает необходимо ли шифрование (is_enc) и в зависимости от этого
+выбирает на какую строку будет указывать dst_str
+*/
+int
+chooseEncrMsg (char *clear_msg, char *encr_msg, size_t len_encr_msg,
+               char **dst_str)
+{
+  if (clear_msg == NULL || encr_msg == NULL || dst_str == NULL)
+    {
+      return -1;
+    }
+  *dst_str = clear_msg;
+  if (is_enc)
+    {
+      if (Encrypt (clear_msg, strlen (clear_msg), encr_msg, len_encr_msg))
+        {
+          logg (logfile, "cannot encr msg\n");
+          return -1;
+        }
+      *dst_str = encr_msg;
+    }
+  return 0;
+}
+
+/*
+На воход получает 2 указателя.
+clear_msg - исходная строка
+decr_msg - уже выделенный пользователем указатель, сюда записывается
+расшифрованное значение в случае необходимости
+Функция выбирает необходимо ли дешифровать (is_enc) данные и в зависимости от
+этого выбирает на какую строку будет указывать dst_str
+*/
+int
+chooseDecrypMsg (char *clear_msg, size_t len_clear_msg, char *decr_msg,
+                 size_t len_decr_msg, char **dst_str)
+{
+  *dst_str = clear_msg;
+  if (is_enc)
+    {
+      if (Decrypt (clear_msg, len_clear_msg, decr_msg, len_decr_msg))
+        {
+          logg (logfile, "cannot decrypt msg\n");
+          return -1;
+        }
+      *dst_str = decr_msg;
+    }
+  return 0;
+}
+
+/*
+Функция отправляет отправляет LC по id просьбу о включении или выключении
+лампочки. Получает ответ от LC - текущую маску.
+Успех - 0
+Неудача - -1
+*/
 int
 getLightId (int id, int numberLight, int is_on)
 {
@@ -238,52 +305,38 @@ getLightId (int id, int numberLight, int is_on)
     {
       return -1;
     }
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
 
   char json[MAX_JSON_SIZE + 1];
   snprintf (json, sizeof (json),
             "{\"cmd\": \"set_light\", \"id\": %d, \"state\": \"%s\"}",
             numberLight, (is_on == 1) ? "on" : "off");
+
   char json_encr[MAX_PACKET_PAYLOAD_SIZE];
-  char *send_msg = json;
-  if (is_enc)
-    {
-      if (Encrypt (json, strlen (json), json_encr, sizeof (json_encr)))
-        {
-          logg (logfile, "cannot encr msg\n");
-          return -1;
-        }
-      send_msg = json_encr;
-    }
+  char *send_msg = NULL;
+  if (chooseEncrMsg (json, json_encr, MAX_PACKET_PAYLOAD_SIZE, &send_msg))
+    return -1;
+
   if (tcpSend (target_fd, send_msg, strlen (send_msg), &l_addr, &target_client,
                MSG))
-    {
-      return -1;
-    }
+    return -1;
+
   int buf_len;
   if ((buf_len
        = tcpRecv (target_fd, json, sizeof (json), &l_addr, &target_client))
       < 0)
     return -1;
   char rec_msg_dec[MAX_JSON_SIZE];
-  char *rec_msg = json;
-  if (is_enc)
-    {
-      if (Decrypt (json, buf_len, rec_msg_dec, sizeof (rec_msg_dec)))
-        {
-          logg (logfile, "cannot decrypt msg\n");
-          return -1;
-        }
-      rec_msg = rec_msg_dec;
-    }
+  char *rec_msg = NULL;
+
+  if (chooseDecrypMsg (json, buf_len, rec_msg_dec, MAX_JSON_SIZE, &rec_msg))
+    return -1;
+
   if (jsonManager (rec_msg, target_client, TCP) == -1)
     return -1;
   return 0;
 }
 
+/*функция для чтения символа с консоли*/
 int
 readFromCons ()
 {
@@ -320,6 +373,7 @@ readFromCons ()
   return result * sign;
 }
 
+/*вывод всех TCP девайсов (Light Controller)*/
 void
 printTCPdevices ()
 {
@@ -339,6 +393,7 @@ printTCPdevices ()
   unlock_tcp_devices ();
 }
 
+/*вывод всех UDP девайсов (Temperature Sensor)*/
 void
 printUDPdevices ()
 {
@@ -358,6 +413,13 @@ printUDPdevices ()
   unlock_udp_devices ();
 }
 
+/*
+Функция получает очередной пакет из udp_socket
+в случае если пакет предназначается программе передат json файл в jsonManager
+пакет не принадлежит программе - 1
+успех - 0
+неудача - -1
+*/
 int
 getUdpPacket ()
 {
@@ -381,28 +443,24 @@ getUdpPacket ()
   int payload_len = ntohs (udph->len) - UDP_HDR_LEN;
   payload[payload_len] = '\0';
   char payloadDecr[MAX_PACKET_PAYLOAD_SIZE];
-  char *json = payload;
-  if (is_enc)
-    {
-      if (Decrypt (payload, payload_len, payloadDecr, MAX_PACKET_PAYLOAD_SIZE))
-        {
-          logg (logfile, "Cannot decrypt msg\n");
-          return -1;
-        }
-      json = payloadDecr;
-    }
+  char *json = NULL;
+  if (chooseDecrypMsg (payload, payload_len, payloadDecr,
+                       MAX_PACKET_PAYLOAD_SIZE, &json))
+    return -1;
   jsonManager (json, client, UDP);
   return 0;
 }
 
+/*
+Функция обрабатывает FIN пакеты от клиентов.
+В случае Fin пакета происходит отключение ус-ва и ответа пакетом ACK
+возвращаемые значения:
+0 - успех
+остальное - неуспех/пакет не предназначен для отключения
+*/
 int
 getTcpPacketDisconeccted (int tcp_socket_disconnecter)
 {
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
-
   char packet[MAX_PACKET_PAYLOAD_SIZE];
   struct sockaddr_in client;
   socklen_t client_len = sizeof (client);
@@ -425,17 +483,10 @@ getTcpPacketDisconeccted (int tcp_socket_disconnecter)
     return 1;
   payload[payload_len] = '\0';
   char payload_decr[MAX_PACKET_PAYLOAD_SIZE];
-  char *json = payload;
-  if (is_enc)
-    {
-      if (Decrypt (payload, payload_len, payload_decr,
-                   MAX_PACKET_PAYLOAD_SIZE))
-        {
-          logg (logfile, "Cannot decrypt msg\n");
-          return -1;
-        }
-      json = payload_decr;
-    }
+  char *json = NULL;
+  if (chooseDecrypMsg (payload, payload_len, payload_decr,
+                       MAX_PACKET_PAYLOAD_SIZE, &json))
+    return -1;
   if (parse (json))
     return -1;
   char buffer[256];
@@ -472,6 +523,10 @@ getTcpPacketDisconeccted (int tcp_socket_disconnecter)
   return 0;
 }
 
+/*Принимает TCP и UDP трафик
+UDP - весь траффик связанный с подключением/отключением получением данных от
+ус-в TCP - траффик на отключение ус-в
+*/
 void *
 getterPackets (void *arg)
 {
@@ -616,44 +671,35 @@ update_last_receive (struct sockaddr_in client)
   unlock_udp_devices ();
 }
 
+/*
+отправляет команду отключения TCP ус-ву (Light Controller)
+в случае успеха возвращает 0
+*/
 int
 sendCCtoTcp (int fd, struct sockaddr_in client)
 {
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
   char command[] = "{\"cmd\": \"CC\", \"type\": \"serv\"}";
-  char command_encr[50];
+  char command_encr[MAX_PACKET_PAYLOAD_SIZE];
   char *send_msg = command;
-  if (is_enc)
-    {
-      if (Encrypt (command, strlen (command), command_encr,
-                   sizeof (command_encr)))
-        {
-          logg (logfile, "cannot send encr msg\n");
-          return -1;
-        }
-      send_msg = command_encr;
-    }
+  if (chooseEncrMsg (command, command_encr, MAX_PACKET_PAYLOAD_SIZE,
+                     &send_msg))
+    return -1;
   return tcpSend (fd, send_msg, strlen (send_msg), &l_addr, &client, EXIT);
 }
 
+/*
+отправляет команду отключения UDP ус-ву (Temperature Sensor)
+в случае успеха возвращает 0
+*/
 int
 sendCCtoUdp (struct sockaddr_in client)
 {
   char command[] = "{\"cmd\": \"CC\", \"type\": \"serv\"}";
-  char command_encr[50];
+  char command_encr[MAX_PACKET_PAYLOAD_SIZE];
   char *send_msg = command;
-  if (is_enc)
-    {
-      if (Encrypt (command, strlen (command), command_encr,
-                   sizeof (command_encr)))
-        {
-          logg (logfile, "cannot send encr msg\n");
-        }
-      send_msg = command_encr;
-    }
+  if (chooseEncrMsg (command, command_encr, MAX_PACKET_PAYLOAD_SIZE,
+                     &send_msg))
+    return -1;
   int packet_size = strlen (send_msg) + UDP_HDR_LEN;
   char packet[MAX_PACKET_PAYLOAD_SIZE];
   setDefaultUdp ((struct udphdr *)packet, packet_size,
@@ -662,11 +708,12 @@ sendCCtoUdp (struct sockaddr_in client)
   return sendto (udp_socket, packet, packet_size, 0, &client, sizeof (client));
 }
 
-/* После отправки первому устройству происходил return, прерывающий цикл.
-Отключалось только первое подключенное устройство */
-
+/*
+Всем ус-вам tcp отсылает сигнал их отключения, закрывает все связанные с ними
+сокеты и подключения.
+ */
 void
-sendCCAllTcp ()
+disconnectAllTcp ()
 {
   lock_tcp_devices ();
   for (int i = 0; i != MAX_DEVICE; i++)
@@ -674,13 +721,14 @@ sendCCAllTcp ()
       if (!devices_tcp[i].is_connected)
         continue;
       sendCCtoTcp (devices_tcp[i].tcp_fd, devices_tcp[i].client);
+      close (devices_tcp[i].tcp_fd);
       devices_tcp[i].is_connected = 0;
     }
   unlock_tcp_devices ();
 }
 
 void
-sendCCAllUdp ()
+disconnectAllUdp ()
 {
   lock_udp_devices ();
   for (int i = 0; i != MAX_DEVICE; i++)
@@ -693,7 +741,72 @@ sendCCAllUdp ()
   unlock_udp_devices ();
 }
 
-/*-----------Конец изменений-----------------*/
+/*Заполняет все глобальные переменные, создаёт сокеты, потоки*/
+int
+serverInit ()
+{
+  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
+  l_addr.sin_port = htons (SERVER_PORT);
+  l_addr.sin_family = AF_INET;
+
+  udp_socket = socket (AF_INET, SOCK_RAW, IPPROTO_UDP);
+  tcp_socket_sender = socket (AF_INET, SOCK_RAW, IPPROTO_TCP);
+  if (tcp_socket_sender == -1)
+    {
+      return -1;
+    }
+  int one = 1;
+  setsockopt (tcp_socket_sender, IPPROTO_IP, IP_HDRINCL, &one, sizeof (one));
+  int flags = fcntl (tcp_socket_sender, F_GETFL);
+  if (fcntl (tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1)
+    return -1;
+  signal (SIGINT, sigHandle);
+  pthread_create (&tid_accepter_TCP, NULL, accepterTCP, NULL);
+  pthread_create (&tid_handler_udp, NULL, getterPackets, NULL);
+  pthread_create (&stats_tid, NULL, stats_writer_thread, NULL);
+  pthread_create (&tid_monitor, NULL, monitor_udp_devices, NULL);
+  return 0;
+}
+
+/*Предоставление пользователю интерфес взаимодействия с системой*/
+void
+UserInterface ()
+{
+  write (1, "chose command:\n", 16);
+  write (1, "1. Get all TCP devices\n", 24);
+  write (1, "2. Get all UDP devices\n", 24);
+  write (1, "3. Set light for controller\n", 29);
+  write (1, "4. exit\n", 9);
+  write (1, "your choiсe: ", 15);
+  int choiсe = readFromCons ();
+  switch (choiсe)
+    {
+    case 1:
+      write (1, "\n", 1);
+      printTCPdevices ();
+      write (1, "\n", 1);
+      break;
+    case 2:
+      write (1, "\n", 1);
+      printUDPdevices ();
+      write (1, "\n", 1);
+      break;
+    case 3:
+      write (1, "\n", 1);
+      printTCPdevices ();
+      write (1, "choose id: ", 12);
+      int id = readFromCons ();
+      write (1, "choose num light: ", 19);
+      int num = readFromCons ();
+      write (1, "on - 1, off - 0: ", 18);
+      int is_on = readFromCons ();
+      getLightId (id, num, is_on);
+      break;
+    case 4:
+      shutdown_flag = 1;
+      break;
+    }
+}
 
 int
 main (int argc, char *argv[])
@@ -724,69 +837,15 @@ main (int argc, char *argv[])
       logg (logfile, "Need flag -a!\n");
       return -1;
     }
-
-  udp_socket = socket (AF_INET, SOCK_RAW, IPPROTO_UDP);
-  tcp_socket_sender = socket (AF_INET, SOCK_RAW, IPPROTO_TCP);
-  if (tcp_socket_sender == -1)
+  if (serverInit ())
     {
+      logg (logfile, "cannot init server\n");
       return -1;
     }
-  int one = 1;
-  setsockopt (tcp_socket_sender, IPPROTO_IP, IP_HDRINCL, &one, sizeof (one));
-  int flags = fcntl (tcp_socket_sender, F_GETFL);
-  if (fcntl (tcp_socket_sender, F_SETFL, flags | O_NONBLOCK) == -1)
-    return -1;
-  signal (SIGINT, sigHandle);
-  pthread_t tid_accepter_TCP, tid_handler_udp, stats_tid, tid_monitor;
-  pthread_create (&tid_accepter_TCP, NULL, accepterTCP, NULL);
-  pthread_create (&tid_handler_udp, NULL, getterPackets, NULL);
-  pthread_create (&stats_tid, NULL, stats_writer_thread, NULL);
-  pthread_create (&tid_monitor, NULL, monitor_udp_devices, NULL);
-
   while (!shutdown_flag)
-    {
-      write (1, "chose command:\n", 16);
-      write (1, "1. Get all TCP devices\n", 24);
-      write (1, "2. Get all UDP devices\n", 24);
-      write (1, "3. Set light for controller\n", 29);
-      write (1, "4. exit\n", 9);
-      write (1, "your choiсe: ", 15);
-      int choiсe = readFromCons ();
-      switch (choiсe)
-        {
-        case 1:
-          write (1, "\n", 1);
-          printTCPdevices ();
-          write (1, "\n", 1);
-          break;
-        case 2:
-          write (1, "\n", 1);
-          printUDPdevices ();
-          write (1, "\n", 1);
-          break;
-        case 3:
-          write (1, "\n", 1);
-          printTCPdevices ();
-          write (1, "choose id: ", 12);
-          int id = readFromCons ();
-          write (1, "choose num light: ", 19);
-          int num = readFromCons ();
-          write (1, "on - 1, off - 0: ", 18);
-          int is_on = readFromCons ();
-          getLightId (id, num, is_on);
-          break;
-        case 4:
-          sigHandle (SIGINT);
-          break;
-        }
-    }
+    UserInterface ();
 
-  pthread_cancel (tid_accepter_TCP);
-  pthread_join (tid_accepter_TCP, NULL);
-  pthread_join (tid_handler_udp, NULL);
-  pthread_join (stats_tid, NULL);
-  pthread_join (tid_monitor, NULL);
-  close (udp_socket);
+  closeServer ();
   return 0;
 }
 
@@ -795,18 +854,11 @@ int
 sendDeclare (struct sockaddr_in client)
 {
   char im_s_msg[] = "{\"ans\": \"Im S\"}";
-  char im_s_msg_enc[50];
-  char *send_msg = im_s_msg;
-  if (is_enc)
-    {
-      if (Encrypt (im_s_msg, sizeof (im_s_msg), im_s_msg_enc,
-                   sizeof (im_s_msg_enc)))
-        {
-          logg (logfile, "cannot encrypt Im S msg\n");
-          return -1;
-        }
-      send_msg = im_s_msg_enc;
-    }
+  char im_s_msg_enc[MAX_PACKET_PAYLOAD_SIZE];
+  char *send_msg = NULL;
+  if (chooseEncrMsg (im_s_msg, im_s_msg_enc, MAX_PACKET_PAYLOAD_SIZE,
+                     &send_msg))
+    return -1;
   size_t size_msg = strlen (send_msg);
   int packet_size = size_msg + UDP_HDR_LEN;
   char packet[MAX_PACKET_PAYLOAD_SIZE];
@@ -993,8 +1045,13 @@ getTypeFromStr (char *str, device_type *type)
   return -1;
 }
 
+/*
+устанавливает клиенту значение температуры со строки temp
+0 - удачно
+-1 - неудачно
+*/
 int
-getTemp (struct sockaddr_in client, char *temp)
+setTemp (struct sockaddr_in client, char *temp)
 {
   float temperature = atof (temp);
   lock_udp_devices ();
@@ -1019,7 +1076,7 @@ getTemp (struct sockaddr_in client, char *temp)
 
           if (temperature > 34.0) // температура отключения
             {
-              sendCCAllTcp ();
+              sendAllAccident ();
             }
 
           unlock_udp_devices ();
@@ -1036,14 +1093,11 @@ getTemp (struct sockaddr_in client, char *temp)
   return -1;
 }
 
+/*Высылает всем подключенным TCP ус-вам accident сигнал, чтобы они отключили
+ * свои лампы*/
 void
 sendAllAccident ()
 {
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
-
   lock_tcp_devices ();
   for (int i = 0; i != MAX_DEVICE; i++)
     {
@@ -1062,16 +1116,9 @@ sendAllAccident ()
         }
       char msg_decr[MAX_PACKET_PAYLOAD_SIZE];
       char *json = rec_msg;
-      if (is_enc)
-        {
-          if (Decrypt (rec_msg, size_rec_msg, msg_decr,
-                       MAX_PACKET_PAYLOAD_SIZE))
-            {
-              logg (logfile, "cannot decrypt msg\n");
-              continue;
-            }
-          json = msg_decr;
-        }
+      if (chooseDecrypMsg (rec_msg, size_rec_msg, msg_decr,
+                           MAX_PACKET_PAYLOAD_SIZE, &json))
+        continue;
       if (parse (json))
         {
           logg (logfile, "cannot parse geting info\n");
@@ -1092,28 +1139,17 @@ sendAllAccident ()
 int
 sendAccidentToTcp (int fd, struct sockaddr_in client)
 {
-  struct sockaddr_in l_addr;
-  l_addr.sin_addr.s_addr = inet_addr (SERVER_IP);
-  l_addr.sin_port = htons (SERVER_PORT);
-  l_addr.sin_family = AF_INET;
   char command[] = "{\"cmd\": \"accident\"}";
-  char command_encr[50];
-  char *send_msg = command;
-  if (is_enc)
-    {
-      if (Encrypt (command, strlen (command), command_encr,
-                   sizeof (command_encr)))
-        {
-          logg (logfile, "cannot send encr msg\n");
-          return -1;
-        }
-      send_msg = command_encr;
-    }
+  char command_encr[MAX_PACKET_PAYLOAD_SIZE];
+  char *send_msg = NULL;
+  if (chooseEncrMsg (command, command_encr, MAX_PACKET_PAYLOAD_SIZE,
+                     &send_msg))
+    return -1;
   return tcpSend (fd, send_msg, strlen (send_msg), &l_addr, &client, EXIT);
 }
 
 int
-getLight (struct sockaddr_in client, char *light)
+setLight (struct sockaddr_in client, char *light)
 {
   uint32_t light_mask;
   errno = 0;
@@ -1208,19 +1244,9 @@ jsonManager (char *json, struct sockaddr_in client, proto_type proto)
                     "{\"cmd\": \"%s\", \"type\": \"serv\"}", PONG_MSG);
 
           char ans_enc[128];
-          char *send_msg = ans_json;
-
-          if (is_enc)
-            {
-              if (Encrypt (ans_json, strlen (ans_json), ans_enc,
-                           sizeof (ans_enc)))
-                {
-                  logg (logfile, "cannot encrypt pong msg\n");
-                  return -1;
-                }
-              send_msg = ans_enc;
-            }
-
+          char *send_msg = NULL;
+          if (chooseEncrMsg (ans_json, ans_enc, sizeof (ans_enc), &send_msg))
+            return -1;
           // Отправляем pong обратно датчику
           int packet_size = strlen (send_msg) + UDP_HDR_LEN;
           char packet[MAX_PACKET_PAYLOAD_SIZE];
@@ -1274,7 +1300,7 @@ jsonManager (char *json, struct sockaddr_in client, proto_type proto)
             {
               if (jGetVal (json, "val", val) == 0)
                 {
-                  getTemp (client, val);
+                  setTemp (client, val);
                   update_last_receive (client);
                 }
             }
@@ -1282,7 +1308,7 @@ jsonManager (char *json, struct sockaddr_in client, proto_type proto)
             {
               if (jGetVal (json, "new_state", val) == 0)
                 {
-                  getLight (client, val);
+                  setLight (client, val);
                 }
             }
         }
