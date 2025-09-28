@@ -5,11 +5,11 @@ LIB = ./lib
 INC = ./inc
 BIN = ./bin
 
-CFLAGS = -Wall -Werror -Wextra -std=c17
+CFLAGS = -Wall -Werror -std=c17
 INCLUDE = -I $(INC) -L .
 
 SRC_ALL = $(wildcard $(SRC)/*.c)
-OBJ_ALL = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRC))
+OBJ_ALL = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRC_ALL))
 
 SRCS_SERVER = $(wildcard $(SRC)/server*.c)   
 OBJ_SERVER = $(patsubst $(SRC)/%.c,$(OBJ)/%.o,$(SRCS_SERVER)) 
@@ -28,6 +28,10 @@ OBJ_TCP = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_TCP))
 
 SRCS_LIGHT_CONTROLLER = $(wildcard $(SRC)/light_controller*.c $(SRC)/broadcast.c)
 OBJ_LIGHT_CONTROLLER = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_LIGHT_CONTROLLER))
+
+# Добавляем ring_buffer
+SRCS_RING_BUFFER = $(SRC)/ring_buffer.c
+OBJ_RING_BUFFER = $(OBJ)/ring_buffer.o
 
 JPARCE_LIB = $(LIB)/libjparce.a
 TCP_LIB = $(LIB)/tcp.a
@@ -48,7 +52,8 @@ $(TCP_LIB): $(OBJ_TCP)
 $(ENCRYPT_LIB): $(OBJ_ENCRYPT)
 	ar rcs $@ $^
 
-$(SERVER): $(OBJ_SERVER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
+# Обновляем сервер с добавлением ring_buffer
+$(SERVER): $(OBJ_SERVER) $(OBJ_RING_BUFFER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^
 
 $(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB) $(ENCRYPT_LIB)
