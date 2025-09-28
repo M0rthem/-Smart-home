@@ -29,10 +29,6 @@ OBJ_TCP = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_TCP))
 SRCS_LIGHT_CONTROLLER = $(wildcard $(SRC)/light_controller*.c $(SRC)/broadcast.c)
 OBJ_LIGHT_CONTROLLER = $(patsubst $(SRC)/%.c, $(OBJ)/%.o, $(SRCS_LIGHT_CONTROLLER))
 
-# Добавляем ring_buffer
-SRCS_RING_BUFFER = $(SRC)/ring_buffer.c
-OBJ_RING_BUFFER = $(OBJ)/ring_buffer.o
-
 JPARCE_LIB = $(LIB)/libjparce.a
 TCP_LIB = $(LIB)/tcp.a
 ENCRYPT_LIB = $(LIB)/encrypt.a
@@ -52,8 +48,7 @@ $(TCP_LIB): $(OBJ_TCP)
 $(ENCRYPT_LIB): $(OBJ_ENCRYPT)
 	ar rcs $@ $^
 
-# Обновляем сервер с добавлением ring_buffer
-$(SERVER): $(OBJ_SERVER) $(OBJ_RING_BUFFER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
+$(SERVER): $(OBJ_SERVER) $(JPARCE_LIB) $(TCP_LIB) $(ENCRYPT_LIB)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $^
 
 $(TEMP_SENSOR): $(OBJ_TEMP_SENSOR) $(JPARCE_LIB) $(ENCRYPT_LIB)

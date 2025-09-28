@@ -336,7 +336,6 @@ int getUdpPacket()
     if (ntohs(udph->dest) != SERVER_PORT)
         return 1;
     client.sin_port = udph->source;
-    client.sin_port = udph->source;
     int payload_len = ntohs(udph->len) - UDP_HDR_LEN;
     payload[payload_len] = '\0';
     char payloadDecr[MAX_PACKET_PAYLOAD_SIZE];
@@ -563,8 +562,11 @@ int sendCCtoUdp(struct sockaddr_in client)
         }
         send_msg = command_encr;
     }
-    return sendto(udp_socket, send_msg, strlen(send_msg), 0, &client,
-                  sizeof(client));
+    int packet_size = strlen(send_msg) + UDP_HDR_LEN;
+    char packet[MAX_PACKET_PAYLOAD_SIZE];
+    setDefaultUdp((struct udphdr *)packet, packet_size, ntohs(client.sin_port));
+    memcpy(packet + sizeof(struct udphdr), send_msg, strlen(send_msg) + 1);
+    return sendto(udp_socket, packet, packet_size, 0, &client, sizeof(client));
 }
 
 void sendCCAllTcp()
