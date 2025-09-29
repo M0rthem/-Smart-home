@@ -1074,7 +1074,7 @@ setTemp (struct sockaddr_in client, char *temp)
                     temperature);
           logg (logfile, log_msg);
 
-          if (temperature > 34.0) // температура отключения
+          if (temperature > 34.5) // температура отключения
             {
               sendAllAccident ();
             }
